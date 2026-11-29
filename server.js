@@ -50,7 +50,7 @@ const USAGE_RATES = { // approximate list-price USD per 1M tokens, for "value sa
   groq: { in: 0.5, out: 0.8 }, gemini: { in: 0.3, out: 1.2 }, openrouter: { in: 0.4, out: 1.5 },
   tokenharbor: { in: 0.3, out: 1.2 }, opentyphoon: { in: 0.2, out: 0.6 }, requesty: { in: 0.3, out: 1 },
   meganova: { in: 0.3, out: 1 }, kilo: { in: 0.3, out: 1 }, freeinference: { in: 0.3, out: 1 },
-  radeon: { in: 0.3, out: 1 }, custom: { in: 0, out: 0 },
+  radeon: { in: 0.3, out: 1 }, nextrouter: { in: 0.3, out: 1 }, custom: { in: 0, out: 0 },
 };
 const PAID_RATE_IN = Number(process.env.PAID_RATE_IN || 2);   // USD per 1M input tokens (estimate only)
 const PAID_RATE_OUT = Number(process.env.PAID_RATE_OUT || 8);  // USD per 1M output tokens (estimate only)
@@ -179,6 +179,7 @@ const PROVIDERS = {
   kilo: { name: 'Kilo Gateway', baseUrl: 'https://api.kilo.ai/api/gateway', rph: 200, models: ['kilo-auto/free', 'openrouter/free'], keyHint: 'kilo.ai/gateway' },
   freeinference: { name: 'FreeInference', baseUrl: 'https://freeinference.org/v1', models: ['glm-5.3-flash', 'deepseek-v4-flash', 'minimax-m3', 'qwen3.6-35b'], keyHint: 'freeinference.org' },
   radeon: { name: 'AMD Radeon Cloud', baseUrl: 'https://developer.amd.com.cn/radeon/api/v1', rpm: 30, models: ['DeepSeek-V4.1-Flash', 'GLM-5.3-Flash', 'Qwen3.8-27B'], keyHint: 'developer.amd.com.cn (China site)' },
+  nextrouter: { name: 'Next Router', baseUrl: 'https://nextrouter.site/v1', models: ['gpt-4o-mini', 'gpt-4o', 'deepseek-v4-flash', 'qwen3.8-27b'], keyHint: 'nextrouter.site (get a key from the provider)' },
 };
 const ALIASES = { auto: null, free: 'openrouter/free', fast: 'openai/gpt-oss-120b', smart: 'gemini-3.8-flash', coder: 'mimo-v2.6-flash:free' };
 
@@ -379,6 +380,7 @@ const CAPS = {
   kilo: { code: 0.7, reason: 0.7, vision: 0.6, cheap: 0.7, general: 0.7, speed: 0.6 },
   freeinference: { code: 0.9, reason: 0.9, vision: 0.3, cheap: 0.6, general: 0.8, speed: 0.6 },
   radeon: { code: 0.85, reason: 0.8, vision: 0.5, cheap: 0.6, general: 0.8, speed: 0.7 },
+  nextrouter: { code: 0.6, reason: 0.6, vision: 0.5, cheap: 0.7, general: 0.6, speed: 0.7 },
   custom: { code: 0.5, reason: 0.5, vision: 0.5, cheap: 0.5, general: 0.5, speed: 0.7 },
 };
 function taskOf(messages) {

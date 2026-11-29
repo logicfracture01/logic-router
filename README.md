@@ -86,6 +86,7 @@ In the **Keys** tab, add a key for any provider, then use `auto` as the model in
 | Kilo Gateway | 200 req/hour/IP | kilo.ai/gateway |
 | FreeInference | dynamic | freeinference.org |
 | AMD Radeon Cloud | 30 RPM/key, daily points | developer.amd.com.cn (China site) |
+| Next Router | limits set by provider | nextrouter.site |
 
 Any other OpenAI-compatible endpoint can be added as **Custom URL** with `baseUrl|key`.
 
