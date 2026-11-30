@@ -1,3 +1,13 @@
+---
+title: Logic Router
+emoji: ⚡
+colorFrom: blue
+colorTo: green
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Logic Router
 
 A minimal, dependency-free local router for free LLM API tiers. Built for Android/Termux. One OpenAI-compatible endpoint, a small web dashboard, automatic failover, bounded concurrency, circuit breakers, and a supervisor that restarts crashes.
@@ -84,6 +94,19 @@ The router now keeps the hot path lean:
 Benchmark on this 2-vCPU Android device (`node tools/loadtest.js 20000 200 /health`, client and server on the same device): **~185 rps**, 0 errors. That is about **11k requests/minute**, not 1M/minute. A dynamic LLM proxy cannot reach 16.7k rps on 2 vCPU because each real request also waits on an upstream provider. Static assets served through GitHub Pages' CDN do scale to that range.
 
 To go higher: run multiple router instances behind a load balancer with shared state (Redis/Postgres), keep upstream provider connections warm, and rely on cache + coalescing. The single-device demo is intentionally modest.
+
+## Deploy to Hugging Face Spaces
+
+`Dockerfile` and the Space frontmatter in this README are ready for a **Docker Space** on `cpu-basic` (2 vCPU, 16 GB RAM, 50 GB ephemeral disk). The router itself uses only tens of MB of RAM, so the hardware is plenty.
+
+Important constraints:
+- Creating a Docker/Gradio Space on `cpu-basic` currently requires a paid HF plan (PRO / Team / Enterprise), even though the hardware has no hourly cost. Static Spaces are free but cannot run this Node backend.
+- The Space sleeps after ~48 h of inactivity on free hardware.
+- Outbound network is limited to ports 80/443/8080 — all bundled providers use 443, so routing works.
+- `STATE_FILE=/data/state.json` is ephemeral unless you mount a paid Storage Bucket at `/data`. Without a bucket, keys/users are lost on restart. Store provider keys in HF **Secrets**, not in the repo.
+- The container listens on `7860` to match `app_port`. Override `PORT`/`HOST` if needed.
+
+This still does not make 1M RPM possible: the benchmark on comparable 2-vCPU hardware is ~185 rps (~11k RPM).
 
 ## Setup
 
