@@ -1020,11 +1020,14 @@ const server = http.createServer(async (req, res) => {
                   const reader = up.body.getReader();
                   let idle = setTimeout(() => { call.controller.abort(); slog('stream-idle', c.provider.name + ' stalled'); }, CFG.streamIdle);
                   const resetIdle = () => { clearTimeout(idle); idle = setTimeout(() => call.controller.abort(), CFG.streamIdle); };
+                  let streamChars = 0;
+                  const inputChars = (payload.messages || []).reduce((a, m) => a + String(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')).length, 0);
                   try {
                     for (;;) {
                       const { done, value } = await reader.read();
                       if (done) break;
                       resetIdle();
+                      streamChars += value.length;
                       res.write(Buffer.from(value));
                     }
                   } catch (e) {
@@ -1033,8 +1036,11 @@ const server = http.createServer(async (req, res) => {
                   } finally {
                     clearTimeout(idle); reader.releaseLock(); res.end();
                   }
-                  recordUsage(auth.id, c.provider.name, true, null, paid);
-                  accessLog({ rid, ownerId: auth.id, status: 200, provider: c.provider.name, model: c.model, stream: true, ms: Date.now() - t0 });
+                  const estimated = { prompt_tokens: Math.ceil(inputChars / 4), completion_tokens: Math.ceil(streamChars / 4) };
+                  c.key.requests.tokenMin += estimated.prompt_tokens + estimated.completion_tokens;
+                  c.key.requests.tokenDay += estimated.prompt_tokens + estimated.completion_tokens;
+                  recordUsage(auth.id, c.provider.name, true, estimated, paid);
+                  accessLog({ rid, ownerId: auth.id, status: 200, provider: c.provider.name, model: c.model, stream: true, tokensIn: estimated.prompt_tokens, tokensOut: estimated.completion_tokens, estimated: true, ms: Date.now() - t0 });
                   metrics.ok++; adapt(true);
                   return;
                 }

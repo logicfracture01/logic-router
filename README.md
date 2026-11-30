@@ -82,7 +82,8 @@ export OPENAI_API_KEY=<their token>
 
 ## Routing, failover and backups
 
-- **Per-key quota overrides:** admins can set `rpmLimit`, `rphLimit`, `rpdLimit` and `tpmLimit` on any key via `POST /api/keys` or `PATCH /api/keys/:id`. These override the catalog defaults, so a key advertised as 2k RPM / 2M TPM is never driven past that. Token counters come from upstream `usage` on non-streaming replies.
+- **Per-key quota overrides:** admins can set `rpmLimit`, `rphLimit`, `rpdLimit` and `tpmLimit` on any key via `POST /api/keys` or `PATCH /api/keys/:id`. These override the catalog defaults, so a key advertised as 2k RPM / 2M TPM is never driven past that. Non-streaming replies use upstream `usage`; streaming replies use a documented ~4-bytes-per-token estimate (flagged `estimated: true` in the access log).
+- **Load seeding:** `node tools/seed.js 100 2000 2000000 https://api.example.com/v1` creates 100 demo users, each with one key at 2k RPM / 2M TPM, through the local API. Useful for testing the pooled-capacity scenario.
 - **Backup keys:** an admin can mark a key as `backup`. Those keys are held back and only used when every primary key is rate-limited, cooled down or disabled. Toggle with `PATCH /api/keys/:id {"backup":true}`.
 - **Latency-aware ranking:** each key tracks an EMA of upstream latency; the `latency` routing strategy prefers faster keys automatically.
 - **Routing strategies:** `PATCH /api/routing` accepts `auto` (task-based), `health`, `latency` or `round-robin`, plus a `chain` of preferred provider IDs. Chain position boosts a key's score.
