@@ -91,9 +91,11 @@ The router now keeps the hot path lean:
 - Keep-alive is tuned (65 s), `setNoDelay` is on, and the queue/backpressure logic prevents overload from turning into crashes.
 - Response caching and single-flight coalescing avoid duplicate upstream calls.
 
-Benchmark on this 2-vCPU Android device (`node tools/loadtest.js 20000 200 /health`, client and server on the same device): **~185 rps**, 0 errors. That is about **11k requests/minute**, not 1M/minute. A dynamic LLM proxy cannot reach 16.7k rps on 2 vCPU because each real request also waits on an upstream provider. Static assets served through GitHub Pages' CDN do scale to that range.
+Benchmark on this 2-vCPU Android device (`node tools/loadtest.js 20000 200 /health`, client and server on the same device): **~185 rps**, 0 errors. The practical target of **256k requests/day** is only **~178 requests/minute = ~3 rps average** (with ~11k tokens/request at 20B tokens/week). Even a 10x peak is ~30 rps, comfortably below the measured fast-path ceiling. Real chat calls are slower because they wait on upstream providers, but cache hits and single-flight coalescing absorb most of that.
 
-To go higher: run multiple router instances behind a load balancer with shared state (Redis/Postgres), keep upstream provider connections warm, and rely on cache + coalescing. The single-device demo is intentionally modest.
+On HF CPU Basic, an automatic preset applies when `HF_SPACE_ID` is present: `MAX_INFLIGHT=256`, `MAX_QUEUE=1024`, `KEY_INFLIGHT=16`, `CACHE_MAX=2000`. Use `node tools/capacity.js 256000 700 10` to size your own peak. Concurrency needed is small at this volume; the bottleneck is upstream latency, not local CPU.
+
+Static assets served through GitHub Pages' CDN scale far beyond this. To go beyond a few thousand rps, run multiple router instances behind a load balancer with shared state (Redis/Postgres).
 
 ## Deploy to Hugging Face Spaces
 

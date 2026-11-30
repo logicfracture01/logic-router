@@ -40,6 +40,14 @@ let CACHE_ENABLED = process.env.CACHE !== '0';
 let CACHE_TTL = intEnv('CACHE_TTL_MS', 600000, 1000, 86400000);
 let CACHE_MAX = intEnv('CACHE_MAX', 500, 1, 20000);
 let CACHE_ENTRY_MAX = intEnv('CACHE_ENTRY_MAX', 524288, 1024, 8388608);
+// Hugging Face CPU Basic preset: 2 vCPU / 16 GB. Favour concurrency and a deep
+// queue; upstream latency, not local CPU, is the limiter for chat proxies.
+if (process.env.HF_SPACE_ID) {
+  if (!process.env.MAX_INFLIGHT) CFG.maxInflight = 256;
+  if (!process.env.MAX_QUEUE) CFG.maxQueue = 1024;
+  if (!process.env.KEY_INFLIGHT) CFG.keyInflight = 16;
+  if (!process.env.CACHE_MAX) CACHE_MAX = 2000;
+}
 const ACCESS_LOG = process.env.ACCESS_LOG || ''; // optional JSONL access log
 
 const cache = new Map();          // key -> entry (insertion order = LRU)
