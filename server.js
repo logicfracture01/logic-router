@@ -89,7 +89,6 @@ function recordUsage(actorId, provider, ok, usage, paid) {
     uu.paid.requests++; uu.paid.tokensIn += tin; uu.paid.tokensOut += tout;
     uu.paid.estCost += (tin * PAID_RATE_IN + tout * PAID_RATE_OUT) / 1e6;
   }
-  persist();
 }
 function recordCacheHit(entry, actorId, paid) {
   if (!state.usage) state.usage = freshUsage();
@@ -103,7 +102,6 @@ function recordCacheHit(entry, actorId, paid) {
     uu.paid.tokensIn += entry.tokensIn || 0; uu.paid.tokensOut += entry.tokensOut || 0;
     uu.paid.estCost += ((entry.tokensIn || 0) * PAID_RATE_IN + (entry.tokensOut || 0) * PAID_RATE_OUT) / 1e6;
   }
-  persist();
 }
 function cacheKey(model, body) {
   const material = JSON.stringify({ model, messages: body.messages, temperature: body.temperature, top_p: body.top_p, max_tokens: body.max_tokens, tools: body.tools, response_format: body.response_format });
@@ -240,7 +238,10 @@ function persistNow() {
   } catch (e) { console.error('[logic-router] state save failed:', e.message); }
 }
 function persist() { clearTimeout(saveTimer); saveTimer = setTimeout(persistNow, 200); }
-function addLog(entry) { state.log.unshift({ t: new Date().toISOString(), ...entry }); if (state.log.length > 80) state.log.length = 80; persist(); }
+// Hot paths only mutate in-memory counters; a single background flush writes state.
+// This avoids a timer allocation and JSON serialization on every request.
+setInterval(persistNow, 1000).unref();
+function addLog(entry) { state.log.unshift({ t: new Date().toISOString(), ...entry }); if (state.log.length > 80) state.log.length = 80; }
 
 const sysLog = [];
 function slog(kind, msg) {
@@ -519,7 +520,6 @@ function quotaCheck(auth) {
   if (r.min >= rpm) return { retry: 60, type: 'user_rpm_exceeded' };
   if (r.day >= rpd) return { retry: Math.max(60, 86400 - Math.floor((now % 86400000) / 1000)), type: 'user_rpd_exceeded' };
   r.min++; r.day++;
-  persist();
   return null;
 }
 function keyView(k, admin) {
@@ -538,36 +538,42 @@ function userView(u, includeToken) {
   return out;
 }
 const UI_FILE = path.join(ROOT, 'public', 'index.html');
+// Read static assets once at startup; never touch the disk on the hot path.
+let UI_HTML = Buffer.from('UI file missing');
+let MANIFEST = Buffer.from('not found');
+let LOGO = Buffer.from('not found');
+try { UI_HTML = fs.readFileSync(UI_FILE); } catch {}
+try { MANIFEST = fs.readFileSync(path.join(ROOT, 'public', 'manifest.webmanifest')); } catch {}
+try { LOGO = fs.readFileSync(path.join(ROOT, 'public', 'logo.svg')); } catch {}
 
 // ---------------------------------------------------------------------------
 // Server
 // ---------------------------------------------------------------------------
 const startedAt = Date.now();
+let ridCounter = 0;
 const server = http.createServer(async (req, res) => {
+  // Fast liveness path: no URL parse, no auth, no JSON helper, no disk or memory sampling.
+  if (req.url === '/health' && req.method === 'GET') {
+    const body = Buffer.from('{"ok":true,"pid":' + process.pid + ',"inflight":' + inflight + ',"queue":' + waiters.length + ',"limit":' + effectiveLimit() + ',"cache":' + cache.size + '}');
+    res.writeHead(200, { 'content-type': 'application/json', 'content-length': body.length, 'cache-control': 'no-store' });
+    return res.end(body);
+  }
   const url = new URL(req.url, 'http://' + HOST);
   const p = url.pathname;
-  const rid = String(req.headers['x-request-id'] || '').replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 64) || crypto.randomUUID().slice(0, 12);
+  const rid = String(req.headers['x-request-id'] || '').replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 64) || (Date.now().toString(36) + '-' + (ridCounter++).toString(36));
   res.setHeader('x-request-id', rid);
   try {
-    // Unauthenticated liveness probe for the supervisor.
-    if (p === '/health' && req.method === 'GET') {
-      return json(res, 200, {
-        ok: true, pid: process.pid, uptime: Math.floor((Date.now() - startedAt) / 1000),
-        inflight, queue: waiters.length, limit: effectiveLimit(),
-        heapMB: Math.round(process.memoryUsage().heapUsed / 1048576),
-        keys: state.keys.filter((k) => k.enabled).length,
-        openBreakers: state.keys.filter((k) => k.cb && k.cb.state === 'open').length,
-        cache: { enabled: CACHE_ENABLED, entries: cache.size, hitRate: cacheSnapshot().hitRate },
-        requestsToday: (state.usage.days[today()] || {}).requests || 0,
-      });
-    }
     if (p === '/' || p === '/index.html') {
-      if (!fs.existsSync(UI_FILE)) return text(res, 500, 'UI file missing');
-      return text(res, 200, fs.readFileSync(UI_FILE, 'utf8'), 'text/html; charset=utf-8');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': UI_HTML.length, 'cache-control': 'public, max-age=60' });
+      return res.end(UI_HTML);
     }
     if (p === '/manifest.webmanifest') {
-      const mf = path.join(ROOT, 'public', 'manifest.webmanifest');
-      return fs.existsSync(mf) ? text(res, 200, fs.readFileSync(mf, 'utf8'), 'application/manifest+json') : json(res, 404, { error: 'not found' });
+      res.writeHead(200, { 'content-type': 'application/manifest+json', 'content-length': MANIFEST.length, 'cache-control': 'public, max-age=3600' });
+      return res.end(MANIFEST);
+    }
+    if (p === '/logo.svg') {
+      res.writeHead(200, { 'content-type': 'image/svg+xml', 'content-length': LOGO.length, 'cache-control': 'public, max-age=86400' });
+      return res.end(LOGO);
     }
 
     if (p.startsWith('/api/')) {
@@ -912,9 +918,11 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.requestTimeout = CFG.upstreamTimeout + 10000;
-server.headersTimeout = 20000;
-server.keepAliveTimeout = 5000;
-server.maxConnections = CFG.maxInflight + CFG.maxQueue + 128;
+server.headersTimeout = 66000;
+server.keepAliveTimeout = 65000;
+server.maxRequestsPerSocket = 0;
+server.maxConnections = CFG.maxInflight + CFG.maxQueue + 1024;
+server.on('connection', (socket) => { socket.setNoDelay(true); });
 
 function listen() {
   return new Promise((resolve, reject) => {

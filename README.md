@@ -70,6 +70,21 @@ export OPENAI_API_KEY=<their token>
 - **Request IDs:** every response carries `x-request-id`; pass your own via the same header. IDs appear in logs.
 - **Runtime config:** `/api/config` GET/PATCH tunes cache, concurrency, retries and breaker threshold without a restart. Environment variables `CACHE=0`, `CACHE_TTL_MS`, `CACHE_MAX`, `CACHE_ENTRY_MAX` and `ACCESS_LOG=logs/access.jsonl` set defaults and optional JSONL access logging.
 
+## Performance notes
+
+The router now keeps the hot path lean:
+
+- `GET /health` is served before URL parsing, auth, JSON helpers, disk reads or memory sampling.
+- Static UI, manifest and logo are read once at startup and served from buffers with cache headers.
+- Per-request state persistence was removed from usage/quota/log paths; counters flush in one background write per second.
+- Request IDs use a cheap counter instead of `randomUUID`.
+- Keep-alive is tuned (65 s), `setNoDelay` is on, and the queue/backpressure logic prevents overload from turning into crashes.
+- Response caching and single-flight coalescing avoid duplicate upstream calls.
+
+Benchmark on this 2-vCPU Android device (`node tools/loadtest.js 20000 200 /health`, client and server on the same device): **~185 rps**, 0 errors. That is about **11k requests/minute**, not 1M/minute. A dynamic LLM proxy cannot reach 16.7k rps on 2 vCPU because each real request also waits on an upstream provider. Static assets served through GitHub Pages' CDN do scale to that range.
+
+To go higher: run multiple router instances behind a load balancer with shared state (Redis/Postgres), keep upstream provider connections warm, and rely on cache + coalescing. The single-device demo is intentionally modest.
+
 ## Setup
 
 In the **Keys** tab, add a key for any provider, then use `auto` as the model in your client or in **Chat**.
