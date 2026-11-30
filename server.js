@@ -195,7 +195,7 @@ const ALIASES = { auto: null, free: 'openrouter/free', fast: 'openai/gpt-oss-120
 function freshState() {
   return {
     token: crypto.randomBytes(18).toString('base64url'), users: [], keys: [], log: [], usage: freshUsage(),
-    models: {}, routing: { strategy: 'auto', chain: [] }, backups: [],
+    models: {}, routing: { strategy: 'auto', chain: [] }, backups: [], alerts: [],
   };
 }
 function freshUserCounters() { const n = Date.now(); return { minStamp: Math.floor(n / 60000), min: 0, dayStamp: new Date(n).toISOString().slice(0, 10), day: 0 }; }
@@ -209,6 +209,7 @@ function normalizeState() {
   if (!Array.isArray(state.users)) state.users = [];
   if (!Array.isArray(state.log)) state.log = [];
   if (!Array.isArray(state.backups)) state.backups = [];
+  if (!Array.isArray(state.alerts)) state.alerts = [];
   if (!state.usage || typeof state.usage !== 'object') state.usage = freshUsage();
   if (!state.usage.days) state.usage.days = {};
   if (!state.usage.providers) state.usage.providers = {};
@@ -264,6 +265,10 @@ function persist() { clearTimeout(saveTimer); saveTimer = setTimeout(persistNow,
 // This avoids a timer allocation and JSON serialization on every request.
 setInterval(persistNow, 1000).unref();
 function addLog(entry) { state.log.unshift({ t: new Date().toISOString(), ...entry }); if (state.log.length > 80) state.log.length = 80; }
+function addAlert(type, message, ownerId) {
+  state.alerts.unshift({ id: crypto.randomUUID().slice(0, 8), type, message: String(message).slice(0, 160), ownerId: ownerId || 'admin', t: new Date().toISOString() });
+  if (state.alerts.length > 50) state.alerts.length = 50;
+}
 
 // ---------------------------------------------------------------------------
 // Backups: rotating on-disk snapshots (manual + every 10 minutes)
@@ -594,6 +599,7 @@ function quotaCheck(auth) {
   if (r.min >= rpm) return { retry: 60, type: 'user_rpm_exceeded' };
   if (r.day >= rpd) return { retry: Math.max(60, 86400 - Math.floor((now % 86400000) / 1000)), type: 'user_rpd_exceeded' };
   r.min++; r.day++;
+  if (r.day === Math.floor(rpd * 0.8)) addAlert('quota-warning', 'User ' + (u.name || u.id) + ' reached 80% of daily request quota', u.id);
   return null;
 }
 function keyView(k, admin) {
@@ -666,6 +672,7 @@ const server = http.createServer(async (req, res) => {
           routing: auth.admin ? state.routing : undefined,
           backups: auth.admin ? state.backups.map((b) => ({ id: b.id, t: b.t, reason: b.reason })) : undefined,
           modelRules: Object.keys(state.models).length,
+          alerts: auth.admin ? state.alerts.slice(0, 20) : state.alerts.filter((a) => a.ownerId === auth.id).slice(0, 20),
           load: { inflight, queue: waiters.length, limit: effectiveLimit(), shed: metrics.shed, queueTimeouts: metrics.queueTimeouts },
           catalog: Object.fromEntries(Object.entries(PROVIDERS).map(([id, v]) => [id, { name: v.name, rpm: v.rpm || null, rpd: v.rpd || null, models: v.models, keyHint: v.keyHint }])),
         });
@@ -705,6 +712,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, {
           rates: { in: PAID_RATE_IN, out: PAID_RATE_OUT, unit: 'USD per 1M tokens (estimate)' },
           users: state.users.map((u) => ({ id: u.id, name: u.name, ...userUsage(u.id).paid })),
+          invalidPaidKeys: state.keys.filter((k) => k.tier === 'paid' && k.expired).map((k) => ({ id: k.id, provider: k.provider, ownerId: k.ownerId })),
           total: state.users.reduce((a, u) => { const p = userUsage(u.id).paid; a.requests += p.requests; a.tokensIn += p.tokensIn; a.tokensOut += p.tokensOut; a.estCost += p.estCost; return a; }, { requests: 0, tokensIn: 0, tokensOut: 0, estCost: 0 }),
         });
       }
@@ -727,6 +735,9 @@ const server = http.createServer(async (req, res) => {
         dynamicLimit = Math.min(dynamicLimit, CFG.maxInflight);
         slog('config-updated', JSON.stringify(b));
         return json(res, 200, { ok: true });
+      }
+      if (p === '/api/alerts' && req.method === 'GET') {
+        return json(res, 200, { alerts: auth.admin ? state.alerts : state.alerts.filter((a) => a.ownerId === auth.id || a.ownerId === 'admin') });
       }
       if (p === '/api/routing' && req.method === 'GET') return json(res, 200, state.routing);
       if (p === '/api/routing' && req.method === 'PATCH') {
@@ -959,6 +970,10 @@ const server = http.createServer(async (req, res) => {
                   const retryable = status === 429 || status >= 500;
                   const delay = parseRetryAfter(up);
                   breakerFailure(c.key, retryable ? delay : 5000);
+                  if (c.key.tier === 'paid' && (status === 401 || status === 403)) {
+                    c.key.expired = true;
+                    addAlert('paid-key-invalid', 'Paid key ' + c.key.provider + ' rejected with HTTP ' + status, auth.id);
+                  }
                   metrics.failovers++;
                   providerStat(c.provider.name).fail++;
                   recordUsage(auth.id, c.provider.name, false, null, paid);
@@ -971,6 +986,7 @@ const server = http.createServer(async (req, res) => {
                 const callMs = Date.now() - callStart;
                 c.key.latency = c.key.latency ? Math.round(c.key.latency * 0.8 + callMs * 0.2) : callMs;
                 breakerSuccess(c.key);
+                if (c.key.tier === 'paid') c.key.expired = false;
                 providerStat(c.provider.name).ok++;
                 addLog({ kind: 'ok', provider: c.provider.name, model: c.model, stream: wantStream, rid, ownerId: auth.id, task });
 

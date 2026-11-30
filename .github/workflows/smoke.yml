@@ -1,0 +1,35 @@
+name: smoke
+on:
+  push:
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax
+        run: |
+          node --check server.js
+          node --check supervisor.js
+          for f in tools/*.js; do node --check "$f"; done
+      - name: Capacity
+        run: node tools/capacity.js 256000 700 10
+      - name: Start router
+        run: |
+          export STATE_FILE="$RUNNER_TEMP/state.json"
+          export PORT=20131
+          node server.js > "$RUNNER_TEMP/router.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/router.pid"
+          sleep 2
+      - name: Health and models
+        run: |
+          curl -fsS http://127.0.0.1:20131/health
+          TOKEN=$(node -p "require(process.env.STATE_FILE).token")
+          curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:20131/v1/models
+      - name: Stop
+        if: always()
+        run: kill "$(cat "$RUNNER_TEMP/router.pid")" 2>/dev/null || true

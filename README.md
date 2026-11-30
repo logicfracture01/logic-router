@@ -89,6 +89,13 @@ export OPENAI_API_KEY=<their token>
 - **Failover metrics:** `/api/metrics` includes `failovers` — how many times a request had to rotate away from a failing key.
 - **Backups:** rotating snapshots are written automatically every 10 minutes and kept in `backups/` (max 10). `POST /api/backup` creates one, `GET /api/backup` lists them, and `POST /api/backup/:id/restore` restores state while keeping the current admin token. Corrupt `state.json` is quarantined as `.corrupt-*` on startup.
 
+## Recovery, alerts and deployment checks
+
+- `node tools/recover.js --info|--token|--reset-token` reads or resets the admin token directly from `state.json` without exposing keys. Use `--reset-token` if you are locked out.
+- `GET /api/alerts` returns quota warnings and invalid paid-key alerts. A warning is issued once when a user reaches 80% of their daily request quota. A paid key that returns 401/403 is flagged in `/api/billing` under `invalidPaidKeys`.
+- `HF_TOKEN=hf_... node tools/hf-preflight.js` checks whether the token is valid, whether the account can create a Docker Space on `cpu-basic`, and whether the Space already exists.
+- `.github/workflows/smoke.yml` runs syntax checks, the capacity calculator, then boots the router and checks `/health` and `/v1/models` on every push.
+
 ## Performance notes
 
 The router now keeps the hot path lean:
