@@ -89,6 +89,16 @@ export OPENAI_API_KEY=<their token>
 - **Failover metrics:** `/api/metrics` includes `failovers` — how many times a request had to rotate away from a failing key.
 - **Backups:** rotating snapshots are written automatically every 10 minutes and kept in `backups/` (max 10). `POST /api/backup` creates one, `GET /api/backup` lists them, and `POST /api/backup/:id/restore` restores state while keeping the current admin token. Corrupt `state.json` is quarantined as `.corrupt-*` on startup.
 
+## Token throughput
+
+Use `node tools/token-capacity.js <tokensPerMinute> <tokensPerRequest> <latencyMs>` to convert a token target into request rate and concurrency.
+
+For **100M tokens/minute** (~1.0T tokens/week):
+- at ~11k tokens/request: **9,091 requests/min**, ~152 rps, ~107 concurrent requests, ~6.7 MB/s payload — a tuned 2-vCPU router can relay this, but providers must supply 1T tokens/week.
+- at ~1k tokens/request: **100,000 requests/min**, ~1,667 rps, ~1,167 concurrent — needs multiple instances with shared state.
+
+The router does not generate tokens; it only relays. Token quota is almost always the real limit, not local CPU.
+
 ## Recovery, alerts and deployment checks
 
 - `node tools/recover.js --info|--token|--reset-token` reads or resets the admin token directly from `state.json` without exposing keys. Use `--reset-token` if you are locked out.
