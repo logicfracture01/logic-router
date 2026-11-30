@@ -201,7 +201,7 @@ function freshState() {
 function freshUserCounters() { const n = Date.now(); return { minStamp: Math.floor(n / 60000), min: 0, dayStamp: new Date(n).toISOString().slice(0, 10), day: 0 }; }
 function freshCounters() {
   const n = Date.now();
-  return { minStamp: Math.floor(n / 60000), min: 0, hourStamp: Math.floor(n / 3600000), hour: 0, dayStamp: new Date(n).toISOString().slice(0, 10), day: 0 };
+  return { minStamp: Math.floor(n / 60000), min: 0, tokenMin: 0, tokenMinStamp: Math.floor(n / 60000), hourStamp: Math.floor(n / 3600000), hour: 0, dayStamp: new Date(n).toISOString().slice(0, 10), day: 0, tokenDay: 0, tokenDayStamp: new Date(n).toISOString().slice(0, 10) };
 }
 function freshBreaker() { return { state: 'closed', fails: 0, openUntil: 0, probes: 0 }; }
 function normalizeState() {
@@ -225,6 +225,8 @@ function normalizeState() {
   }
   for (const k of state.keys) {
     if (!k.requests) k.requests = freshCounters();
+    const defaults = freshCounters();
+    for (const field of Object.keys(defaults)) if (k.requests[field] === undefined) k.requests[field] = defaults[field];
     if (!k.cb) k.cb = freshBreaker();
     if (k.cooldownUntil == null) k.cooldownUntil = 0;
     if (k.fails == null) k.fails = 0;
@@ -399,9 +401,16 @@ function keyUsable(k, p, now, possible) {
   if (r.minStamp !== minStamp) { r.minStamp = minStamp; r.min = 0; }
   if (r.hourStamp !== hourStamp) { r.hourStamp = hourStamp; r.hour = 0; }
   if (r.dayStamp !== dayStamp) { r.dayStamp = dayStamp; r.day = 0; }
-  if (r.min >= (p.rpm || Infinity)) return false;
-  if (r.hour >= (p.rph || (p.rpm ? p.rpm * 60 : Infinity))) return false;
-  if (r.day >= (p.rpd || Infinity)) return false;
+  if (r.tokenMinStamp !== minStamp) { r.tokenMinStamp = minStamp; r.tokenMin = 0; }
+  if (r.tokenDayStamp !== dayStamp) { r.tokenDayStamp = dayStamp; r.tokenDay = 0; }
+  const rpm = k.rpmLimit || p.rpm || Infinity;
+  const rph = k.rphLimit || p.rph || (p.rpm ? p.rpm * 60 : Infinity);
+  const rpd = k.rpdLimit || p.rpd || Infinity;
+  const tpm = k.tpmLimit || p.tpm || Infinity;
+  if (r.min >= rpm) return false;
+  if (r.hour >= rph) return false;
+  if (r.day >= rpd) return false;
+  if (r.tokenMin >= tpm) return false;
   return true;
 }
 
@@ -607,7 +616,8 @@ function keyView(k, admin) {
     id: k.id, ownerId: k.ownerId || 'admin', tier: k.tier || 'free', provider: k.provider,
     label: k.label || '', enabled: k.enabled,
     masked: String(k.key).slice(0, 4) + '…' + String(k.key).slice(-4),
-    rpm: k.requests.min, rpd: k.requests.day, fails: k.fails,
+    rpm: k.requests.min, rpd: k.requests.day, rpmLimit: k.rpmLimit || null, rpdLimit: k.rpdLimit || null,
+    tpm: k.requests.tokenMin, tpmLimit: k.tpmLimit || null, fails: k.fails,
     cooling: Math.max(0, Math.max(k.cooldownUntil, k.cb ? k.cb.openUntil : 0) - Date.now()),
     breaker: k.cb ? k.cb.state : 'closed', backup: !!k.backup, latency: k.latency || 0, lastError: k.lastError || null,
   };
@@ -817,7 +827,15 @@ const server = http.createServer(async (req, res) => {
         if (!b.key || typeof b.key !== 'string' || b.key.length > 4096) return json(res, 400, { error: 'valid key required' });
         if (state.keys.length >= 1000) return json(res, 400, { error: 'key limit reached' });
         const tier = auth.admin && b.tier === 'paid' ? 'paid' : 'free';
-        const k = { id: crypto.randomUUID().slice(0, 8), ownerId: auth.admin ? (b.ownerId || 'admin') : auth.id, tier, provider: b.provider, key: b.key.trim(), label: String(b.label || '').slice(0, 120), enabled: true, backup: auth.admin && b.backup === true, latency: 0, cooldownUntil: 0, fails: 0, requests: freshCounters(), cb: freshBreaker(), lastError: null, inflight: 0 };
+        const num = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined; };
+        const k = {
+          id: crypto.randomUUID().slice(0, 8), ownerId: auth.admin ? (b.ownerId || 'admin') : auth.id, tier, provider: b.provider,
+          key: b.key.trim(), label: String(b.label || '').slice(0, 120), enabled: true,
+          backup: auth.admin && b.backup === true, latency: 0, cooldownUntil: 0, fails: 0,
+          rpmLimit: auth.admin ? num(b.rpmLimit) : undefined, rphLimit: auth.admin ? num(b.rphLimit) : undefined,
+          rpdLimit: auth.admin ? num(b.rpdLimit) : undefined, tpmLimit: auth.admin ? num(b.tpmLimit) : undefined,
+          requests: freshCounters(), cb: freshBreaker(), lastError: null, inflight: 0,
+        };
         state.keys.push(k); persistNow(); addLog({ kind: 'key-added', provider: k.provider, id: k.id, ownerId: k.ownerId });
         return json(res, 200, { ok: true, id: k.id });
       }
@@ -830,6 +848,12 @@ const server = http.createServer(async (req, res) => {
           const b = JSON.parse(await readBody(req, 65536));
           if (typeof b.enabled === 'boolean') k.enabled = b.enabled;
           if (typeof b.backup === 'boolean' && auth.admin) k.backup = b.backup;
+          if (auth.admin) {
+            for (const field of ['rpmLimit', 'rphLimit', 'rpdLimit', 'tpmLimit']) {
+              if (b[field] != null) k[field] = Math.max(1, Math.floor(Number(b[field]) || 1));
+              if (b[field] === null) delete k[field];
+            }
+          }
           if (b.cooldownUntil === 0) { k.cooldownUntil = 0; k.cb = freshBreaker(); }
           persistNow(); return json(res, 200, { ok: true });
         }
@@ -1017,6 +1041,8 @@ const server = http.createServer(async (req, res) => {
                 const result = await up.json();
                 const tin = Math.max(0, Number(result.usage && result.usage.prompt_tokens) || 0);
                 const tout = Math.max(0, Number(result.usage && result.usage.completion_tokens) || 0);
+                c.key.requests.tokenMin += tin + tout;
+                c.key.requests.tokenDay += tin + tout;
                 if (!result.usage) result.usage = {};
                 result.usage.provider = c.provider.name;
                 cacheSet(ckey, result, { model: c.model, provider: c.provider.name, tokensIn: tin, tokensOut: tout });
