@@ -192,13 +192,49 @@ const ALIASES = { auto: null, free: 'openrouter/free', fast: 'openai/gpt-oss-120
 // ---------------------------------------------------------------------------
 // State — atomic writes + corruption recovery
 // ---------------------------------------------------------------------------
-function freshState() { return { token: crypto.randomBytes(18).toString('base64url'), users: [], keys: [], log: [], usage: freshUsage() }; }
+function freshState() {
+  return {
+    token: crypto.randomBytes(18).toString('base64url'), users: [], keys: [], log: [], usage: freshUsage(),
+    models: {}, routing: { strategy: 'auto', chain: [] }, backups: [],
+  };
+}
 function freshUserCounters() { const n = Date.now(); return { minStamp: Math.floor(n / 60000), min: 0, dayStamp: new Date(n).toISOString().slice(0, 10), day: 0 }; }
 function freshCounters() {
   const n = Date.now();
   return { minStamp: Math.floor(n / 60000), min: 0, hourStamp: Math.floor(n / 3600000), hour: 0, dayStamp: new Date(n).toISOString().slice(0, 10), day: 0 };
 }
 function freshBreaker() { return { state: 'closed', fails: 0, openUntil: 0, probes: 0 }; }
+function normalizeState() {
+  if (!Array.isArray(state.keys)) state.keys = [];
+  if (!Array.isArray(state.users)) state.users = [];
+  if (!Array.isArray(state.log)) state.log = [];
+  if (!Array.isArray(state.backups)) state.backups = [];
+  if (!state.usage || typeof state.usage !== 'object') state.usage = freshUsage();
+  if (!state.usage.days) state.usage.days = {};
+  if (!state.usage.providers) state.usage.providers = {};
+  if (!state.usage.users) state.usage.users = {};
+  if (!state.models || typeof state.models !== 'object') state.models = {};
+  if (!state.routing || typeof state.routing !== 'object') state.routing = { strategy: 'auto', chain: [] };
+  if (!Array.isArray(state.routing.chain)) state.routing.chain = [];
+  for (const u of state.users) {
+    if (!u.counters) u.counters = freshUserCounters();
+    if (u.rpmLimit == null) u.rpmLimit = 60;
+    if (u.rpdLimit == null) u.rpdLimit = 2000;
+    if (u.enabled == null) u.enabled = true;
+  }
+  for (const k of state.keys) {
+    if (!k.requests) k.requests = freshCounters();
+    if (!k.cb) k.cb = freshBreaker();
+    if (k.cooldownUntil == null) k.cooldownUntil = 0;
+    if (k.fails == null) k.fails = 0;
+    if (k.enabled == null) k.enabled = true;
+    if (!k.ownerId) k.ownerId = 'admin';
+    if (!k.tier) k.tier = 'free';
+    if (k.backup == null) k.backup = false;
+    if (k.latency == null) k.latency = 0;
+    k.inflight = 0;
+  }
+}
 
 let state = freshState();
 try {
@@ -212,29 +248,7 @@ try {
   try { fs.renameSync(STATE_FILE, STATE_FILE + '.corrupt-' + Date.now()); } catch {}
   state = freshState();
 }
-if (!Array.isArray(state.keys)) state.keys = [];
-if (!Array.isArray(state.users)) state.users = [];
-if (!Array.isArray(state.log)) state.log = [];
-if (!state.usage || typeof state.usage !== 'object') state.usage = freshUsage();
-if (!state.usage.days) state.usage.days = {};
-if (!state.usage.providers) state.usage.providers = {};
-if (!state.usage.users) state.usage.users = {};
-for (const u of state.users) {
-  if (!u.counters) u.counters = freshUserCounters();
-  if (u.rpmLimit == null) u.rpmLimit = 60;
-  if (u.rpdLimit == null) u.rpdLimit = 2000;
-  if (u.enabled == null) u.enabled = true;
-}
-for (const k of state.keys) {
-  if (!k.requests) k.requests = freshCounters();
-  if (!k.cb) k.cb = freshBreaker();
-  if (k.cooldownUntil == null) k.cooldownUntil = 0;
-  if (k.fails == null) k.fails = 0;
-  if (k.enabled == null) k.enabled = true;
-  if (!k.ownerId) k.ownerId = 'admin';
-  if (!k.tier) k.tier = 'free';
-  k.inflight = 0;
-}
+normalizeState();
 
 let saveTimer = null;
 function persistNow() {
@@ -251,6 +265,39 @@ function persist() { clearTimeout(saveTimer); saveTimer = setTimeout(persistNow,
 setInterval(persistNow, 1000).unref();
 function addLog(entry) { state.log.unshift({ t: new Date().toISOString(), ...entry }); if (state.log.length > 80) state.log.length = 80; }
 
+// ---------------------------------------------------------------------------
+// Backups: rotating on-disk snapshots (manual + every 10 minutes)
+// ---------------------------------------------------------------------------
+const BACKUP_DIR = path.join(path.dirname(STATE_FILE), 'backups');
+try { fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 }); } catch {}
+function createBackup(reason) {
+  const id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+  const file = path.join(BACKUP_DIR, id + '.json');
+  try {
+    fs.writeFileSync(file, JSON.stringify({ ...state, backups: [] }, null, 2), { mode: 0o600 });
+    state.backups.unshift({ id, file, t: new Date().toISOString(), reason: String(reason || 'manual').slice(0, 40), size: fs.statSync(file).size });
+    while (state.backups.length > 10) {
+      const old = state.backups.pop();
+      try { fs.unlinkSync(old.file); } catch {}
+    }
+    persist();
+    return id;
+  } catch (e) { console.error('[logic-router] backup failed:', e.message); return null; }
+}
+function restoreBackup(id) {
+  const b = state.backups.find((x) => x.id === id);
+  if (!b) return false;
+  try {
+    const restored = JSON.parse(fs.readFileSync(b.file, 'utf8'));
+    const token = state.token, backups = state.backups;
+    state = { ...freshState(), ...restored, token, backups };
+    normalizeState();
+    persistNow();
+    return true;
+  } catch (e) { console.error('[logic-router] restore failed:', e.message); return false; }
+}
+setInterval(() => createBackup('auto'), 10 * 60 * 1000).unref();
+
 const sysLog = [];
 function slog(kind, msg) {
   sysLog.unshift({ t: new Date().toISOString(), kind, msg: String(msg) });
@@ -261,7 +308,7 @@ function slog(kind, msg) {
 // ---------------------------------------------------------------------------
 // Metrics
 // ---------------------------------------------------------------------------
-const metrics = { started: Date.now(), requests: 0, ok: 0, failed: 0, shed: 0, queueTimeouts: 0, upstreamTimeouts: 0, retries: 0, latencies: [], providers: {} };
+const metrics = { started: Date.now(), requests: 0, ok: 0, failed: 0, failovers: 0, shed: 0, queueTimeouts: 0, upstreamTimeouts: 0, retries: 0, latencies: [], providers: {} };
 function recordLatency(ms) { metrics.latencies.push(ms); if (metrics.latencies.length > 2000) metrics.latencies.shift(); }
 function providerStat(name) { return metrics.providers[name] || (metrics.providers[name] = { ok: 0, fail: 0 }); }
 function percentile(p) {
@@ -411,27 +458,46 @@ function taskScore(c, task) {
   s -= Math.min(0.3, (c.key.requests.day / Math.max(1, c.provider.rpd || 1000)) * 0.3);
   return s;
 }
+let rrCounter = 0;
+function routingScore(c, model, task) {
+  const cfg = state.models[model] || {};
+  let s = 0;
+  if (task && model === 'auto') s += taskScore(c, task) * 2;
+  const strategy = state.routing.strategy;
+  if (strategy === 'latency') s -= Math.min(5, (c.key.latency || 1000) / 300);
+  else if (strategy === 'health') s += 4 - Math.min(4, c.key.fails * 0.5) - (c.key.cb.state === 'open' ? 8 : 0);
+  else if (strategy === 'round-robin') s += ((rrCounter + c.key.id.charCodeAt(0)) % 7) / 7;
+  const chain = state.routing.chain;
+  if (chain.includes(c.key.provider)) s += (chain.length - chain.indexOf(c.key.provider)) * 0.8;
+  const pref = cfg.preferred || [];
+  if (pref.includes(c.key.provider)) s += 3;
+  if (cfg.capabilities && task && !cfg.capabilities.includes(task)) s -= 2;
+  return s;
+}
 function candidatesFor(model, task) {
   const alias = ALIASES[model];
   const target = alias === undefined ? model : alias;
+  const cfg = state.models[target] || state.models[model];
+  if (cfg && cfg.enabled === false) return [];
   const tier = model === 'paid' ? 'paid' : 'free';
   const now = Date.now();
-  const out = [];
+  const primary = [], backups = [];
   for (const k of state.keys) {
     if (k.tier !== tier) continue;
     const p = resolveProvider(k);
     if (!p || !keyUsable(k, p, now)) continue;
     if (target && p.models.length && !p.models.includes(target)) continue;
+    if (cfg && cfg.preferred && cfg.preferred.length && !cfg.preferred.includes(k.provider)) continue;
     if (k.cb && k.cb.state === 'half') k.cb.probes++;
-    out.push({ key: k, provider: p, model: target || p.models[0] || 'gpt-4o-mini' });
+    const c = { key: k, provider: p, model: target || p.models[0] || 'gpt-4o-mini' };
+    (k.backup ? backups : primary).push(c);
   }
+  rrCounter++;
+  const out = primary.length ? primary : backups; // backup pool only when primaries are exhausted
   out.sort((a, b) => {
-    if (task && target == null) {
-      const d = taskScore(b, task) - taskScore(a, task);
-      if (Math.abs(d) > 0.01) return d;
-    }
-    const sa = a.key.cb.state === 'half' ? -1 : 0;
-    const sb = b.key.cb.state === 'half' ? -1 : 0;
+    const d = routingScore(b, model, task) - routingScore(a, model, task);
+    if (Math.abs(d) > 0.01) return d;
+    const sa = a.key.cb.state === 'half' ? -1 : 0, sb = b.key.cb.state === 'half' ? -1 : 0;
     if (sa !== sb) return sa - sb;
     if (a.key.fails !== b.key.fails) return a.key.fails - b.key.fails;
     const pa = a.provider.rpd ? 1 - a.key.requests.day / a.provider.rpd : 1;
@@ -537,7 +603,7 @@ function keyView(k, admin) {
     masked: String(k.key).slice(0, 4) + '…' + String(k.key).slice(-4),
     rpm: k.requests.min, rpd: k.requests.day, fails: k.fails,
     cooling: Math.max(0, Math.max(k.cooldownUntil, k.cb ? k.cb.openUntil : 0) - Date.now()),
-    breaker: k.cb ? k.cb.state : 'closed', lastError: k.lastError || null,
+    breaker: k.cb ? k.cb.state : 'closed', backup: !!k.backup, latency: k.latency || 0, lastError: k.lastError || null,
   };
 }
 function userView(u, includeToken) {
@@ -597,6 +663,9 @@ const server = http.createServer(async (req, res) => {
           users: auth.admin ? state.users.map((u) => userView(u, true)) : undefined,
           log: state.log.filter((l) => auth.admin || !l.ownerId || l.ownerId === auth.id).slice(0, 40),
           system: auth.admin ? sysLog.slice(0, 30) : undefined,
+          routing: auth.admin ? state.routing : undefined,
+          backups: auth.admin ? state.backups.map((b) => ({ id: b.id, t: b.t, reason: b.reason })) : undefined,
+          modelRules: Object.keys(state.models).length,
           load: { inflight, queue: waiters.length, limit: effectiveLimit(), shed: metrics.shed, queueTimeouts: metrics.queueTimeouts },
           catalog: Object.fromEntries(Object.entries(PROVIDERS).map(([id, v]) => [id, { name: v.name, rpm: v.rpm || null, rpd: v.rpd || null, models: v.models, keyHint: v.keyHint }])),
         });
@@ -607,7 +676,7 @@ const server = http.createServer(async (req, res) => {
           uptime: Math.floor((Date.now() - metrics.started) / 1000),
           requests: metrics.requests, ok: metrics.ok, failed: metrics.failed, shed: metrics.shed,
           queueTimeouts: metrics.queueTimeouts, upstreamTimeouts: metrics.upstreamTimeouts,
-          retries: metrics.retries, inflight, queue: waiters.length, limit: effectiveLimit(),
+          retries: metrics.retries, failovers: metrics.failovers, inflight, queue: waiters.length, limit: effectiveLimit(),
           latency: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99) },
           providers: metrics.providers, cache: cacheSnapshot(), usageToday: state.usage.days[today()] || null,
           system: sysLog.slice(0, 30),
@@ -659,6 +728,38 @@ const server = http.createServer(async (req, res) => {
         slog('config-updated', JSON.stringify(b));
         return json(res, 200, { ok: true });
       }
+      if (p === '/api/routing' && req.method === 'GET') return json(res, 200, state.routing);
+      if (p === '/api/routing' && req.method === 'PATCH') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        const b = JSON.parse(await readBody(req, 65536));
+        if (['auto', 'health', 'latency', 'round-robin'].includes(b.strategy)) state.routing.strategy = b.strategy;
+        if (Array.isArray(b.chain)) state.routing.chain = b.chain.filter((x) => typeof x === 'string').slice(0, 40);
+        persistNow(); return json(res, 200, state.routing);
+      }
+      if (p === '/api/models' && req.method === 'GET') return json(res, 200, { models: state.models, aliases: ALIASES });
+      if (p === '/api/models' && req.method === 'PATCH') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        const b = JSON.parse(await readBody(req, 65536));
+        if (!b || typeof b.model !== 'string') return json(res, 400, { error: 'model required' });
+        const id = b.model.slice(0, 120);
+        const cfg = state.models[id] || { enabled: true, weight: 1, preferred: [], capabilities: [] };
+        if (typeof b.enabled === 'boolean') cfg.enabled = b.enabled;
+        if (Array.isArray(b.preferred)) cfg.preferred = b.preferred.filter((x) => typeof x === 'string').slice(0, 20);
+        if (Array.isArray(b.capabilities)) cfg.capabilities = b.capabilities.filter((x) => typeof x === 'string').slice(0, 20);
+        if (b.weight != null) cfg.weight = Math.max(0, Math.min(100, Number(b.weight) || 1));
+        state.models[id] = cfg; persistNow(); return json(res, 200, { ok: true, model: id, config: cfg });
+      }
+      if (p === '/api/backup' && req.method === 'GET') return json(res, 200, { backups: state.backups.map((b) => ({ id: b.id, t: b.t, reason: b.reason, size: b.size })) });
+      if (p === '/api/backup' && req.method === 'POST') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        const id = createBackup('manual');
+        return id ? json(res, 200, { ok: true, id }) : json(res, 500, { error: 'backup failed' });
+      }
+      const bm = p.match(/^\/api\/backup\/([a-z0-9-]+)\/restore$/);
+      if (bm && req.method === 'POST') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        return restoreBackup(bm[1]) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'backup not found' });
+      }
       if (p === '/api/users' && req.method === 'GET') {
         if (!auth.admin) return json(res, 403, { error: 'admin only' });
         return json(res, 200, { users: state.users.map((u) => userView(u, true)) });
@@ -705,7 +806,7 @@ const server = http.createServer(async (req, res) => {
         if (!b.key || typeof b.key !== 'string' || b.key.length > 4096) return json(res, 400, { error: 'valid key required' });
         if (state.keys.length >= 1000) return json(res, 400, { error: 'key limit reached' });
         const tier = auth.admin && b.tier === 'paid' ? 'paid' : 'free';
-        const k = { id: crypto.randomUUID().slice(0, 8), ownerId: auth.admin ? (b.ownerId || 'admin') : auth.id, tier, provider: b.provider, key: b.key.trim(), label: String(b.label || '').slice(0, 120), enabled: true, cooldownUntil: 0, fails: 0, requests: freshCounters(), cb: freshBreaker(), lastError: null, inflight: 0 };
+        const k = { id: crypto.randomUUID().slice(0, 8), ownerId: auth.admin ? (b.ownerId || 'admin') : auth.id, tier, provider: b.provider, key: b.key.trim(), label: String(b.label || '').slice(0, 120), enabled: true, backup: auth.admin && b.backup === true, latency: 0, cooldownUntil: 0, fails: 0, requests: freshCounters(), cb: freshBreaker(), lastError: null, inflight: 0 };
         state.keys.push(k); persistNow(); addLog({ kind: 'key-added', provider: k.provider, id: k.id, ownerId: k.ownerId });
         return json(res, 200, { ok: true, id: k.id });
       }
@@ -717,6 +818,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'PATCH') {
           const b = JSON.parse(await readBody(req, 65536));
           if (typeof b.enabled === 'boolean') k.enabled = b.enabled;
+          if (typeof b.backup === 'boolean' && auth.admin) k.backup = b.backup;
           if (b.cooldownUntil === 0) { k.cooldownUntil = 0; k.cb = freshBreaker(); }
           persistNow(); return json(res, 200, { ok: true });
         }
@@ -738,7 +840,19 @@ const server = http.createServer(async (req, res) => {
           for (const k of state.keys) { const pr = resolveProvider(k); if (pr) pr.models.forEach((m) => ids.add(m)); }
           Object.keys(ALIASES).forEach((id) => ids.add(id));
         }
-        return json(res, 200, { object: 'list', data: [...ids].map((id) => ({ id, object: 'model', owned_by: 'logic-router', description: id === 'paid' ? 'owner-paid route, usage logged' : id === 'auto' ? 'smart free pool' : undefined })) });
+        return json(res, 200, {
+          object: 'list',
+          data: [...ids].map((id) => {
+            const cfg = state.models[id] || {};
+            return {
+              id, object: 'model', owned_by: 'logic-router',
+              enabled: cfg.enabled !== false,
+              capabilities: cfg.capabilities || undefined,
+              preferred: cfg.preferred || undefined,
+              description: id === 'paid' ? 'owner-paid route, usage logged' : id === 'auto' ? 'smart free pool' : undefined,
+            };
+          }),
+        });
       }
 
       if (p === '/v1/chat/completions' && req.method === 'POST') {
@@ -822,12 +936,14 @@ const server = http.createServer(async (req, res) => {
           for (const c of candidates) {
             for (let attempt = 0; attempt <= CFG.retries; attempt++) {
               c.key.inflight++;
+              const callStart = Date.now();
               let call;
               try { call = await callUpstream(c, payload, wantStream); }
               catch (e) {
                 c.key.inflight--;
                 const timeout = e.name === 'AbortError';
                 if (timeout) metrics.upstreamTimeouts++;
+                metrics.failovers++;
                 breakerFailure(c.key, timeout ? 10000 : 3000);
                 providerStat(c.provider.name).fail++;
                 recordUsage(auth.id, c.provider.name, false, null, paid);
@@ -843,6 +959,7 @@ const server = http.createServer(async (req, res) => {
                   const retryable = status === 429 || status >= 500;
                   const delay = parseRetryAfter(up);
                   breakerFailure(c.key, retryable ? delay : 5000);
+                  metrics.failovers++;
                   providerStat(c.provider.name).fail++;
                   recordUsage(auth.id, c.provider.name, false, null, paid);
                   errors.push(`${c.provider.name} HTTP ${status}: ${detail.slice(0, 160)}`);
@@ -851,6 +968,8 @@ const server = http.createServer(async (req, res) => {
                   break;
                 }
                 c.key.requests.min++; c.key.requests.hour++; c.key.requests.day++;
+                const callMs = Date.now() - callStart;
+                c.key.latency = c.key.latency ? Math.round(c.key.latency * 0.8 + callMs * 0.2) : callMs;
                 breakerSuccess(c.key);
                 providerStat(c.provider.name).ok++;
                 addLog({ kind: 'ok', provider: c.provider.name, model: c.model, stream: wantStream, rid, ownerId: auth.id, task });

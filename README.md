@@ -80,6 +80,15 @@ export OPENAI_API_KEY=<their token>
 - **Request IDs:** every response carries `x-request-id`; pass your own via the same header. IDs appear in logs.
 - **Runtime config:** `/api/config` GET/PATCH tunes cache, concurrency, retries and breaker threshold without a restart. Environment variables `CACHE=0`, `CACHE_TTL_MS`, `CACHE_MAX`, `CACHE_ENTRY_MAX` and `ACCESS_LOG=logs/access.jsonl` set defaults and optional JSONL access logging.
 
+## Routing, failover and backups
+
+- **Backup keys:** an admin can mark a key as `backup`. Those keys are held back and only used when every primary key is rate-limited, cooled down or disabled. Toggle with `PATCH /api/keys/:id {"backup":true}`.
+- **Latency-aware ranking:** each key tracks an EMA of upstream latency; the `latency` routing strategy prefers faster keys automatically.
+- **Routing strategies:** `PATCH /api/routing` accepts `auto` (task-based), `health`, `latency` or `round-robin`, plus a `chain` of preferred provider IDs. Chain position boosts a key's score.
+- **Per-model rules:** `PATCH /api/models` sets `enabled`, `preferred` providers, `capabilities` and a `weight` for any model ID. Disabled models are refused; preferred providers are the only ones considered for that exact model. `/v1/models` exposes the rules.
+- **Failover metrics:** `/api/metrics` includes `failovers` — how many times a request had to rotate away from a failing key.
+- **Backups:** rotating snapshots are written automatically every 10 minutes and kept in `backups/` (max 10). `POST /api/backup` creates one, `GET /api/backup` lists them, and `POST /api/backup/:id/restore` restores state while keeping the current admin token. Corrupt `state.json` is quarantined as `.corrupt-*` on startup.
+
 ## Performance notes
 
 The router now keeps the hot path lean:
