@@ -93,6 +93,8 @@ The router now keeps the hot path lean:
 
 Benchmark on this 2-vCPU Android device (`node tools/loadtest.js 20000 200 /health`, client and server on the same device): **~185 rps**, 0 errors. The practical target of **256k requests/day** is only **~178 requests/minute = ~3 rps average** (with ~11k tokens/request at 20B tokens/week). Even a 10x peak is ~30 rps, comfortably below the measured fast-path ceiling. Real chat calls are slower because they wait on upstream providers, but cache hits and single-flight coalescing absorb most of that.
 
+Token budget, not CPU, is the real constraint at this scale: 20B tokens/week is ~2.9B tokens/day. Verify the pooled daily token quotas of your free keys, or add paid keys, before expecting this volume to be served entirely from free tiers.
+
 On HF CPU Basic, an automatic preset applies when `HF_SPACE_ID` is present: `MAX_INFLIGHT=256`, `MAX_QUEUE=1024`, `KEY_INFLIGHT=16`, `CACHE_MAX=2000`. Use `node tools/capacity.js 256000 700 10` to size your own peak. Concurrency needed is small at this volume; the bottleneck is upstream latency, not local CPU.
 
 Static assets served through GitHub Pages' CDN scale far beyond this. To go beyond a few thousand rps, run multiple router instances behind a load balancer with shared state (Redis/Postgres).
