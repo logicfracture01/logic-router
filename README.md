@@ -10,6 +10,10 @@ pinned: false
 
 # Logic Router
 
+> **Rust edition:** see [README-RUST.md](README-RUST.md) for the Rust port. Autonomous agents should read [AGENT.md](AGENT.md) first — it documents every endpoint with curl recipes, resumable jobs and resource limits.
+
+# Logic Router (Node reference implementation)
+
 A minimal, dependency-free local router for free LLM API tiers. Built for Android/Termux. One OpenAI-compatible endpoint, a small web dashboard, automatic failover, bounded concurrency, circuit breakers, and a supervisor that restarts crashes.
 
 No gradients, no sample data, no trial credits. Keys stay on the device.
