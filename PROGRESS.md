@@ -10,7 +10,9 @@ Goal: port Logic Router to Rust with crash-resumable operations, resource limite
 - `rust-router/Cargo.toml` and `src/main.rs` staged (core server with jobs, limits, auth, proxy).
 - AGENT.md and README-RUST.md written with every endpoint, curl recipes, crash-recovery and limits.
 - Rust installed: rustc/cargo 1.100.1.
-- Next: `cargo build --release` in background with log `$TMPDIR/rust-build.log`, fix compile errors, smoke test, commit.
+- First `cargo build --release` was SIGKILLed by Android memory pressure (parallel rustc).
+- Now: low-memory profile in Cargo.toml + `CARGO_BUILD_JOBS=1`; rebuild in background `$TMPDIR/rust-build2.log`.
+- Next: fix compile errors, smoke test, commit.
 
 ## Next
 1. Rust core: state load/save with atomic writes + corrupt quarantine + backups.
