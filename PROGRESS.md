@@ -9,7 +9,8 @@ Goal: port Logic Router to Rust with crash-resumable operations, resource limite
 - Rust toolchain install still downloading (132 MB, log `$TMPDIR/rust-install2.log`).
 - `rust-router/Cargo.toml` and `src/main.rs` staged (core server with jobs, limits, auth, proxy).
 - AGENT.md and README-RUST.md written with every endpoint, curl recipes, crash-recovery and limits.
-- Next: wait for Rust install, `cargo build --release`, fix compile errors, smoke test, commit.
+- Rust installed: rustc/cargo 1.100.1.
+- Next: `cargo build --release` in background with log `$TMPDIR/rust-build.log`, fix compile errors, smoke test, commit.
 
 ## Next
 1. Rust core: state load/save with atomic writes + corrupt quarantine + backups.
