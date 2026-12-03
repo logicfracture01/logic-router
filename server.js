@@ -194,7 +194,7 @@ const ALIASES = { auto: null, free: 'openrouter/free', fast: 'openai/gpt-oss-120
 // ---------------------------------------------------------------------------
 function freshState() {
   return {
-    token: crypto.randomBytes(18).toString('base64url'), users: [], keys: [], log: [], usage: freshUsage(),
+    token: process.env.ADMIN_TOKEN || crypto.randomBytes(18).toString('base64url'), users: [], keys: [], log: [], usage: freshUsage(),
     models: {}, routing: { strategy: 'auto', chain: [] }, backups: [], alerts: [],
   };
 }
@@ -252,6 +252,9 @@ try {
   state = freshState();
 }
 normalizeState();
+// A host-provided token (e.g. Hugging Face Space secret) always wins, so a
+// restart or a fresh container never locks the owner out.
+if (process.env.ADMIN_TOKEN) state.token = process.env.ADMIN_TOKEN;
 
 let saveTimer = null;
 function persistNow() {
