@@ -278,7 +278,18 @@ function persistNow() {
 // ---------------------------------------------------------------------------
 let remoteLoaded = false, remoteTimer = null, remoteSaving = false, remoteDirty = false;
 let remoteBackoff = 5000, remoteLastHash = '';
-function hashState() { return crypto.createHash('sha256').update(JSON.stringify(state)).digest('hex'); }
+function hashState() {
+  // Only durable configuration counts. Live counters (usage, request counts,
+  // latency, inflight) change every second and must not create commits.
+  const durable = {
+    token: state.token,
+    users: state.users.map((u) => ({ id: u.id, name: u.name, token: u.token, rpmLimit: u.rpmLimit, rpdLimit: u.rpdLimit, enabled: u.enabled, created: u.created })),
+    keys: state.keys.map((k) => ({ id: k.id, ownerId: k.ownerId, tier: k.tier, provider: k.provider, key: k.key, label: k.label, baseUrl: k.baseUrl, models: k.models, enabled: k.enabled, backup: k.backup })),
+    models: state.models,
+    routing: state.routing,
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(durable)).digest('hex');
+}
 function queueRemoteSave() {
   if (!HF_STATE_REPO || !HF_TOKEN || !remoteLoaded) return;
   remoteDirty = true;
@@ -290,7 +301,7 @@ async function uploadRemoteState() {
   if (!remoteDirty || remoteSaving) return;
   remoteDirty = false;
   const body = JSON.stringify(state);
-  const hash = crypto.createHash('sha256').update(body).digest('hex');
+  const hash = hashState();
   // Nothing changed since the last successful upload: skip the network round trip.
   if (hash === remoteLastHash) return;
   remoteSaving = true;
