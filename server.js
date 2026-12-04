@@ -12,6 +12,8 @@ const ROOT = __dirname;
 const STATE_FILE = process.env.STATE_FILE || path.join(ROOT, 'state.json');
 const PORT = Number(process.env.PORT || 20129);
 const HOST = process.env.HOST || '127.0.0.1';
+// Public origin users see (e.g. an HF Space). Falls back to the bind address.
+const PUBLIC_URL = (process.env.PUBLIC_URL || `http://${HOST}:${PORT}`).replace(/\/+$/, '');
 
 function intEnv(name, fallback, min, max) {
   const n = Number(process.env[name]);
@@ -547,7 +549,7 @@ async function waitForCandidate(model, task, timeout) {
 async function callUpstream(c, body, stream) {
   const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + c.key.key };
   if (c.provider.baseUrl.includes('openrouter.ai')) {
-    headers['HTTP-Referer'] = 'http://' + HOST + ':' + PORT;
+    headers['HTTP-Referer'] = PUBLIC_URL;
     headers['X-Title'] = 'Logic Router';
   }
   const controller = new AbortController();
@@ -645,6 +647,15 @@ try { LOGO = fs.readFileSync(path.join(ROOT, 'public', 'logo.svg')); } catch {}
 const startedAt = Date.now();
 let ridCounter = 0;
 const server = http.createServer(async (req, res) => {
+  // CORS: the UI may be served from a different origin (GitHub Pages / custom domain).
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Request-Id');
+  res.setHeader('Access-Control-Expose-Headers', 'x-request-id, x-logic-router-task, x-logic-router-provider');
+  res.setHeader('Access-Control-Max-Age', '86400');
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204); return res.end();
+  }
   // Fast liveness path: no URL parse, no auth, no JSON helper, no disk or memory sampling.
   if (req.url === '/health' && req.method === 'GET') {
     const body = Buffer.from('{"ok":true,"pid":' + process.pid + ',"inflight":' + inflight + ',"queue":' + waiters.length + ',"limit":' + effectiveLimit() + ',"cache":' + cache.size + '}');
@@ -675,7 +686,7 @@ const server = http.createServer(async (req, res) => {
       const mine = (k) => auth.admin || k.ownerId === auth.id;
       if (p === '/api/status' && req.method === 'GET') {
         return json(res, 200, {
-          endpoint: `http://${HOST}:${PORT}/v1`,
+          endpoint: `${PUBLIC_URL}/v1`,
           identity: { id: auth.id, admin: auth.admin, name: auth.admin ? 'admin' : auth.user.name },
           quota: auth.admin ? null : { rpmLimit: auth.user.rpmLimit, rpdLimit: auth.user.rpdLimit, usedMin: auth.user.counters.min, usedDay: auth.user.counters.day },
           keys: state.keys.filter(mine).map((k) => keyView(k, auth.admin)),
