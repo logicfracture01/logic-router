@@ -14,6 +14,11 @@ const PORT = Number(process.env.PORT || 20129);
 const HOST = process.env.HOST || '127.0.0.1';
 // Public origin users see (e.g. an HF Space). Falls back to the bind address.
 const PUBLIC_URL = (process.env.PUBLIC_URL || `http://${HOST}:${PORT}`).replace(/\/+$/, '');
+// Optional durable state for hosts with ephemeral disks (Hugging Face Spaces).
+// Set HF_STATE_REPO=owner/private-dataset and HF_TOKEN as Space secrets.
+const HF_STATE_REPO = process.env.HF_STATE_REPO || '';
+const HF_TOKEN = process.env.HF_TOKEN || '';
+const HF_BASE = 'https://huggingface.co';
 
 function intEnv(name, fallback, min, max) {
   const n = Number(process.env[name]);
@@ -266,6 +271,72 @@ function persistNow() {
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
     fs.renameSync(tmp, STATE_FILE);
   } catch (e) { console.error('[logic-router] state save failed:', e.message); }
+  queueRemoteSave();
+}
+// ---------------------------------------------------------------------------
+// Durable state on Hugging Face (ephemeral /data on free Spaces)
+// ---------------------------------------------------------------------------
+let remoteLoaded = false, remoteTimer = null, remoteSaving = false, remoteDirty = false;
+let remoteBackoff = 5000, remoteLastHash = '';
+function hashState() { return crypto.createHash('sha256').update(JSON.stringify(state)).digest('hex'); }
+function queueRemoteSave() {
+  if (!HF_STATE_REPO || !HF_TOKEN || !remoteLoaded) return;
+  remoteDirty = true;
+  if (remoteTimer || remoteSaving) return;
+  remoteTimer = setTimeout(() => { remoteTimer = null; uploadRemoteState(); }, remoteBackoff);
+  if (remoteTimer.unref) remoteTimer.unref();
+}
+async function uploadRemoteState() {
+  if (!remoteDirty || remoteSaving) return;
+  remoteDirty = false;
+  const body = JSON.stringify(state);
+  const hash = crypto.createHash('sha256').update(body).digest('hex');
+  // Nothing changed since the last successful upload: skip the network round trip.
+  if (hash === remoteLastHash) return;
+  remoteSaving = true;
+  try {
+    const payload = Buffer.from(body).toString('base64');
+    const res = await fetch(`${HF_BASE}/api/datasets/${HF_STATE_REPO}/commit/main`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${HF_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ summary: 'logic-router state sync', files: [{ path: 'state.json', content: payload, encoding: 'base64' }] }),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    remoteLastHash = hash;
+    remoteBackoff = 5000;
+    console.log('[logic-router] state synced to', HF_STATE_REPO);
+  } catch (e) {
+    remoteDirty = true;
+    remoteBackoff = Math.min(remoteBackoff * 2, 120000);
+    console.error('[logic-router] remote state save failed:', e.message, '- retry in', remoteBackoff, 'ms');
+  } finally {
+    remoteSaving = false;
+    if (remoteDirty) queueRemoteSave();
+  }
+}
+async function restoreRemoteState() {
+  if (!HF_STATE_REPO || !HF_TOKEN) return;
+  let ok = false;
+  try {
+    const res = await fetch(`${HF_BASE}/datasets/${HF_STATE_REPO}/resolve/main/state.json?download=true&t=${Date.now()}`, { headers: { Authorization: `Bearer ${HF_TOKEN}` }, cache: 'no-store' });
+    if (res.ok) {
+      const saved = await res.json();
+      if (saved && typeof saved === 'object' && Array.isArray(saved.keys)) {
+        state = { ...freshState(), ...saved };
+        normalizeState();
+        remoteLastHash = hashState();
+        console.log('[logic-router] restored state from', HF_STATE_REPO);
+      }
+      ok = true;
+    } else if (res.status === 404) {
+      ok = true; // first run: nothing stored yet
+    } else {
+      console.error('[logic-router] remote state load HTTP', res.status);
+    }
+  } catch (e) {
+    console.error('[logic-router] remote state load failed:', e.message);
+  }
+  remoteLoaded = ok;
 }
 function persist() { clearTimeout(saveTimer); saveTimer = setTimeout(persistNow, 200); }
 // Hot paths only mutate in-memory counters; a single background flush writes state.
@@ -1119,12 +1190,18 @@ function listen() {
     server.listen(PORT, HOST, () => { server.removeListener('error', reject); resolve(); });
   });
 }
-listen().then(() => {
+async function boot() {
+  await restoreRemoteState();
+  normalizeState();
+  // A host-provided token always wins, including after a restored state.
+  if (process.env.ADMIN_TOKEN) state.token = process.env.ADMIN_TOKEN;
+  await listen();
   console.log(`Logic Router ready → http://${HOST}:${PORT}`);
-  console.log(`UI: http://${HOST}:${PORT}/   Health: http://${HOST}:${PORT}/health`);
+  console.log(`UI: ${PUBLIC_URL}/   Health: ${PUBLIC_URL}/health`);
   console.log(`Limits: ${CFG.maxInflight} in flight, ${CFG.maxQueue} queued, ${CFG.keyInflight} per key`);
-  console.log(`Local token: ${state.token}`);
-}).catch((e) => { slog('listen-failed', e.message); process.exit(1); });
+  if (!process.env.ADMIN_TOKEN) console.log(`Local token: ${state.token}`);
+}
+boot().catch((e) => { slog('listen-failed', e.message); process.exit(1); });
 
 // Periodic maintenance: reset stale counters, log health, detect event-loop stalls.
 let lastTick = Date.now();
