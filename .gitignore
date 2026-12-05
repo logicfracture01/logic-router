@@ -4,3 +4,8 @@ node_modules/
 .DS_Store
 
 backups/
+dlq/
+router.config.json
+.logic-router.pid
+*.results.jsonl
+logic-router-report-*.html

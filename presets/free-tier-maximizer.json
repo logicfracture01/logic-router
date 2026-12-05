@@ -1,0 +1,8 @@
+{
+  "$schema": "../router.config.schema.json",
+  "cache": { "enabled": true, "ttl": 600000, "max": 500 },
+  "routing": { "strategy": "auto", "chain": [] },
+  "governance": { "freeOnly": true, "offline": false, "dailySpendCap": 0, "loopGuard": true },
+  "privacy": { "redact": false },
+  "context": { "maxTokens": 0, "keepRecent": 6 }
+}

@@ -1,0 +1,111 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://logicrouter.duckdns.org/router.config.schema.json",
+  "title": "Logic Router runtime configuration",
+  "description": "Declarative routing, limits, governance and privacy settings for logic-router. Every section is optional; unknown keys are ignored with a warning.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxInflight": { "type": "integer", "minimum": 4, "maximum": 512 },
+        "maxQueue": { "type": "integer", "minimum": 0, "maximum": 4096 },
+        "queueTimeout": { "type": "integer", "minimum": 1000, "maximum": 300000 },
+        "upstreamTimeout": { "type": "integer", "minimum": 5000, "maximum": 600000 },
+        "ttftTimeout": { "type": "integer", "minimum": 0, "maximum": 600000, "description": "Abort when the first byte is slower than this. 0 disables." },
+        "streamIdle": { "type": "integer", "minimum": 5000, "maximum": 300000 },
+        "keyInflight": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "retries": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "breakerThreshold": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "breakerBase": { "type": "integer", "minimum": 1000, "maximum": 3600000 },
+        "breakerMax": { "type": "integer", "minimum": 10000, "maximum": 86400000 },
+        "bodyLimit": { "type": "integer", "minimum": 16384, "maximum": 33554432 }
+      }
+    },
+    "cache": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ttl": { "type": "integer", "minimum": 1000, "maximum": 86400000 },
+        "max": { "type": "integer", "minimum": 1, "maximum": 20000 }
+      }
+    },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strategy": { "enum": ["auto", "health", "latency", "round-robin"] },
+        "chain": { "type": "array", "items": { "type": "string" }, "maxItems": 40 }
+      }
+    },
+    "aliases": {
+      "type": "object",
+      "description": "Friendly model names mapped to provider model ids. null removes an alias.",
+      "additionalProperties": { "type": ["string", "null"] }
+    },
+    "capabilities": {
+      "type": "object",
+      "description": "Capability name -> provider ids that support it. Use \"*\" for every provider.",
+      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    },
+    "canary": {
+      "type": "object",
+      "description": "Per-model weighted traffic splits for A/B or canary rollouts.",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["provider", "weight"],
+          "additionalProperties": false,
+          "properties": {
+            "provider": { "type": "string" },
+            "weight": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 }
+          }
+        }
+      }
+    },
+    "governance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "freeOnly": { "type": "boolean", "description": "Block every paid route." },
+        "offline": { "type": "boolean", "description": "Only route to privacy.localOnlyProviders." },
+        "dailySpendCap": { "type": "number", "minimum": 0, "description": "USD. 0 disables. Downgrades at 90%, blocks at 100%." },
+        "loopGuard": { "type": "boolean", "description": "Reject runaway agent loops." }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "redact": { "type": "boolean", "description": "Mask secrets/PII before sending prompts to providers." },
+        "localOnlyProviders": { "type": "array", "items": { "type": "string" }, "description": "Provider ids considered local (Ollama, llama.cpp, LAN)." }
+      }
+    },
+    "redaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "patterns": { "type": "array", "items": { "enum": ["api_keys", "emails", "phones", "jwts", "ipv4"] } }
+      }
+    },
+    "jsonMode": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "polyfillProviders": { "type": "array", "items": { "type": "string" }, "description": "Provider ids without native response_format support." }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxTokens": { "type": "integer", "minimum": 0, "maximum": 2000000, "description": "Trim input above this estimate. 0 disables." },
+        "keepRecent": { "type": "integer", "minimum": 1, "maximum": 50 }
+      }
+    }
+  }
+}

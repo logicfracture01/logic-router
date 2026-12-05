@@ -99,6 +99,56 @@ export OPENAI_API_KEY=<their token>
 - **Failover metrics:** `/api/metrics` includes `failovers` — how many times a request had to rotate away from a failing key.
 - **Backups:** rotating snapshots are written automatically every 10 minutes and kept in `backups/` (max 10). `POST /api/backup` creates one, `GET /api/backup` lists them, and `POST /api/backup/:id/restore` restores state while keeping the current admin token. Corrupt `state.json` is quarantined as `.corrupt-*` on startup.
 
+## Runtime configuration, governance and privacy
+
+`router.config.json` (JSON, validated by `router.config.schema.json`) is loaded at boot and hot-reloaded on change. Every section is optional:
+
+- `limits` / `cache` / `routing`: concurrency, timeouts (including a TTFT budget), cache size, strategy and preferred chain.
+- `aliases`: friendly model names mapped to provider model IDs.
+- `capabilities`: capability → provider IDs (`vision`, `tool_calling`, `json_mode`, …). Requests declare needs with `x-logic-capabilities: vision,json_mode`; unsupported providers are filtered out.
+- `canary`: per-model weighted A/B splits, e.g. `{"auto":[{"provider":"groq","weight":90},{"provider":"gemini","weight":10}]}`.
+- `governance`: `freeOnly` (block paid routes), `offline` (only local providers), `dailySpendCap` (USD; downgrade at 90%, block at 100%) and `loopGuard` (reject runaway repeated agent turns with `409`).
+- `privacy`: `redact` masks API keys, emails and phone numbers before prompts leave the device; `localOnlyProviders` marks local engines so `privacy: "local-only"` requests never go to the cloud.
+- `jsonMode.polyfillProviders`: providers without native `response_format` get an instruction plus one repair retry.
+- `context.maxTokens`: trims old middle turns before dispatch.
+
+The same file can be edited through the API: `GET/PATCH /api/config/file` (admin). Other endpoints: `GET /api/explain` (dry-run decision), `GET /api/dlq` + `/api/dlq/:id` (dead letters), `POST /api/cache/clear {"namespace":"..."}`.
+
+Request headers: `X-Logic-Namespace` isolates cache entries, `Idempotency-Key` replays a response safely, `X-Logic-Privacy: local-only`, `X-Logic-Capabilities`. Responses add `X-Logic-Cache`, `X-Logic-Provider`, `x-logic-est-tokens`, `x-logic-router-trimmed`, `x-logic-router-redacted` and `x-logic-router-budget`.
+
+Protocols: OpenAI chat, Anthropic Messages (`/v1/messages`, accepts `x-api-key`), embeddings (`/v1/embeddings`) and streaming SSE normalized to terminate with `data: [DONE]`.
+
+A feature-by-feature status of the 100-feature brief is in `FEATURES.md`.
+
+## CLI
+
+```sh
+npx logic-router ask "explain this stack trace"      # or pipe stdin
+npx logic-router explain "write a python parser"     # dry run, no tokens spent
+npx logic-router batch prompts.jsonl --concurrency 3 # resumable JSONL runner
+npx logic-router init                                # starter router.config.json
+npx logic-router doctor                              # auth, DNS, state perms, config
+npx logic-router report [--csv]                       # HTML/CSV usage report
+npx logic-router serve | start | stop | status        # foreground or background
+npx logic-router completions bash                    # bash|zsh|fish|powershell
+```
+
+`LOGIC_ROUTER_URL` (default `http://127.0.0.1:20129`), `LOGIC_ROUTER_KEY` and `LOGIC_ROUTER_MODEL` configure it; without a key it reads the local `state.json` token.
+
+## MCP server
+
+`logic-router mcp` speaks MCP over stdio and exposes `route_completion`, `list_models`, `check_provider_health` and `get_spend_report`, so coding agents can use the router as a tool without shell access.
+
+## Observability
+
+- `GET /metrics` exports Prometheus counters and gauges (requests, failovers, retries, timeouts, inflight, queue, latency percentiles, cache, per-provider ok/fail, keys, spend, heap). Admin token required unless `METRICS_PUBLIC=1`.
+- `GET /status` is a small auto-refreshing HTML page with provider health and counts. Spend is only shown when a valid bearer token is sent.
+- `ACCESS_LOG=logs/access.jsonl` keeps structured per-request JSONL for `jq`.
+
+## Tests
+
+`npm test` runs the integration suite: real router processes against the scripted mock upstream (`tools/mock-provider.js`), covering failover, breakers, caching, idempotency, loop guard, explain, metrics, embeddings, JSON repair, redaction, capability filtering, TTFT aborts, DLQ, spend caps, free-only mode, cache namespaces, hot reload, context trimming, SSE normalization and the Anthropic adapter.
+
 ## Token throughput
 
 Use `node tools/token-capacity.js <tokensPerMinute> <tokensPerRequest> <latencyMs>` to convert a token target into request rate and concurrency.
@@ -189,7 +239,14 @@ Model IDs: `auto`, aliases `fast` / `smart` / `coder` / `free`, or an exact free
 - `server.js` — server, provider catalog, routing, queue, breakers, metrics.
 - `supervisor.js` — health probes and crash/hang restarts.
 - `public/index.html` — single-file dashboard.
-- `tools/loadtest.js` — dependency-free load probe.
+- `cli.js` — `logic-router` CLI (ask, explain, batch, init, doctor, report, service, completions).
+- `mcp-server.js` — MCP stdio server with routing, model, health and spend tools.
+- `lib/` — runtime config, prompt tools (tokens, redaction, loop guard, trimmer), Anthropic adapter, DLQ.
+- `sdk/` — `createRouterClient()` with TypeScript types.
+- `presets/` — starter configs: free-tier-maximizer, privacy-local-first, coding-agent, low-ram-termux.
+- `router.config.schema.json` — JSON Schema for the runtime config.
+- `tools/mock-provider.js` — scripted upstream for tests and demos.
+- `test/router.test.js` — integration suite (`npm test`).
 - `state.json` — runtime state (gitignored, mode 0600).
 
-Zero npm dependencies, under 60 KB of source.
+Zero npm dependencies.

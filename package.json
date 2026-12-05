@@ -1,14 +1,24 @@
 {
   "name": "logic-router",
-  "version": "1.0.0",
-  "private": true,
-  "description": "Minimal local router for free LLM API tiers, built for Android/Termux.",
-  "bin": { "logic-router": "server.js" },
+  "version": "1.1.0",
+  "description": "Agent-first local LLM router: one OpenAI-compatible endpoint, failover, caching, budgets and MCP tools.",
+  "license": "MIT",
+  "main": "sdk/index.js",
+  "types": "sdk/index.d.ts",
+  "bin": { "logic-router": "cli.js" },
+  "exports": {
+    ".": { "types": "./sdk/index.d.ts", "require": "./sdk/index.js", "import": "./sdk/index.js" },
+    "./mcp": "./mcp-server.js"
+  },
+  "files": ["cli.js", "server.js", "supervisor.js", "mcp-server.js", "lib", "public", "sdk", "presets", "router.config.schema.json"],
   "scripts": {
     "start": "node supervisor.js",
-    "serve": "node server.js"
+    "serve": "node server.js",
+    "mcp": "node mcp-server.js",
+    "mock": "node tools/mock-provider.js",
+    "test": "node --test test/"
   },
   "engines": { "node": ">=20" },
   "dependencies": {},
-  "keywords": ["llm", "router", "proxy", "android", "termux", "free-api", "openai-compatible"]
+  "keywords": ["llm", "router", "proxy", "agent", "mcp", "openai-compatible", "android", "termux", "free-api"]
 }

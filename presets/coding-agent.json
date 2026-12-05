@@ -1,0 +1,8 @@
+{
+  "$schema": "../router.config.schema.json",
+  "aliases": { "coder": "mimo-v2.6-flash:free", "fast": "openai/gpt-oss-20b", "smart": "gemini-3.8-flash" },
+  "jsonMode": { "polyfillProviders": ["custom"] },
+  "context": { "maxTokens": 120000, "keepRecent": 8 },
+  "governance": { "loopGuard": true, "freeOnly": false, "dailySpendCap": 0, "offline": false },
+  "limits": { "retries": 2, "breakerThreshold": 4 }
+}

@@ -29,6 +29,7 @@ const CFG = {
   maxQueue: intEnv('MAX_QUEUE', 256, 0, 4096),
   queueTimeout: intEnv('QUEUE_TIMEOUT_MS', 30000, 1000, 300000),
   upstreamTimeout: intEnv('UPSTREAM_TIMEOUT_MS', 120000, 5000, 600000),
+  ttftTimeout: intEnv('TTFT_TIMEOUT_MS', 0, 0, 600000),
   streamIdle: intEnv('STREAM_IDLE_MS', 30000, 5000, 300000),
   keyInflight: intEnv('KEY_INFLIGHT', 4, 1, 64),
   retries: intEnv('MAX_RETRIES', 1, 0, 3),
@@ -101,9 +102,22 @@ function recordUsage(actorId, provider, ok, usage, paid) {
   const uu = userUsage(actorId);
   bumpUsage(uu, provider, ok, tin, tout, saved);
   if (paid) {
+    const cost = (tin * PAID_RATE_IN + tout * PAID_RATE_OUT) / 1e6;
     uu.paid.requests++; uu.paid.tokensIn += tin; uu.paid.tokensOut += tout;
-    uu.paid.estCost += (tin * PAID_RATE_IN + tout * PAID_RATE_OUT) / 1e6;
+    uu.paid.estCost += cost;
+    usageBucket(state.usage).paidCost = (usageBucket(state.usage).paidCost || 0) + cost;
+    usageBucket(uu).paidCost = (usageBucket(uu).paidCost || 0) + cost;
   }
+}
+function paidSpendToday() {
+  if (!state.usage || !state.usage.users) return 0;
+  const d = today();
+  let sum = 0;
+  for (const u of Object.values(state.usage.users)) {
+    const bucket = u.days && u.days[d];
+    if (bucket) sum += bucket.paidCost || 0;
+  }
+  return Math.round(sum * 1e6) / 1e6;
 }
 function recordCacheHit(entry, actorId, paid) {
   if (!state.usage) state.usage = freshUsage();
@@ -118,8 +132,8 @@ function recordCacheHit(entry, actorId, paid) {
     uu.paid.estCost += ((entry.tokensIn || 0) * PAID_RATE_IN + (entry.tokensOut || 0) * PAID_RATE_OUT) / 1e6;
   }
 }
-function cacheKey(model, body) {
-  const material = JSON.stringify({ model, messages: body.messages, temperature: body.temperature, top_p: body.top_p, max_tokens: body.max_tokens, tools: body.tools, response_format: body.response_format });
+function cacheKey(model, body, namespace) {
+  const material = JSON.stringify({ ns: namespace || 'default', model, messages: body.messages, temperature: body.temperature, top_p: body.top_p, max_tokens: body.max_tokens, tools: body.tools, response_format: body.response_format });
   return crypto.createHash('sha256').update(material).digest('hex');
 }
 function cacheGet(key, actorId, paid) {
@@ -143,7 +157,7 @@ function cacheGetStale(key) {
   return e;
 }
 function cacheSet(key, value, meta) {
-  if (!CACHE_ENABLED) return;
+  if (!CACHE_ENABLED && !meta.force) return;
   const buf = Buffer.from(JSON.stringify(value));
   if (buf.length > CACHE_ENTRY_MAX) return;
   while (cache.size >= CACHE_MAX) {
@@ -151,7 +165,7 @@ function cacheSet(key, value, meta) {
     const old = cache.get(oldest);
     cache.delete(oldest); cacheStats.bytes -= old.size; cacheStats.evicted++;
   }
-  cache.set(key, { value, stored: Date.now(), hits: 0, size: buf.length, model: meta.model, provider: meta.provider, tokensIn: meta.tokensIn || 0, tokensOut: meta.tokensOut || 0 });
+  cache.set(key, { value, stored: Date.now(), hits: 0, size: buf.length, model: meta.model, provider: meta.provider, namespace: meta.namespace || 'default', tokensIn: meta.tokensIn || 0, tokensOut: meta.tokensOut || 0 });
   cacheStats.bytes += buf.length; cacheStats.stored++;
 }
 function cacheSnapshot() {
@@ -265,6 +279,46 @@ normalizeState();
 // restart or a fresh container never locks the owner out.
 if (process.env.ADMIN_TOKEN) state.token = process.env.ADMIN_TOKEN;
 if (process.env.MASTER_API_KEY) state.masterKey = process.env.MASTER_API_KEY;
+
+// ---------------------------------------------------------------------------
+// Declarative runtime config (router.config.json), hot reload, governance
+// ---------------------------------------------------------------------------
+const runtimeCfg = require('./lib/runtime-config');
+const promptTools = require('./lib/prompt-tools');
+const anthropic = require('./lib/anthropic');
+const { createDLQ } = require('./lib/dlq');
+const CONFIG_FILE = process.env.ROUTER_CONFIG || path.join(ROOT, 'router.config.json');
+const DLQ = createDLQ(process.env.DLQ_DIR || path.join(path.dirname(STATE_FILE), 'dlq'));
+const METRICS_PUBLIC = process.env.METRICS_PUBLIC === '1';
+const RUNTIME = {
+  config: runtimeCfg.defaults(), file: CONFIG_FILE, exists: false, errors: [], warnings: [], loadedAt: null,
+  canary: {}, caps: {}, gov: { freeOnly: false, offline: false, dailySpendCap: 0, loopGuard: true },
+  privacy: { redact: false, localOnlyProviders: [] }, redaction: { patterns: [] },
+  jsonPolyfill: [], context: { maxTokens: 0, keepRecent: 6 },
+};
+function applyRuntimeConfig(loaded, opts = {}) {
+  RUNTIME.config = loaded.config; RUNTIME.exists = loaded.exists;
+  RUNTIME.errors = loaded.errors; RUNTIME.warnings = loaded.warnings;
+  RUNTIME.loadedAt = new Date().toISOString();
+  const c = loaded.config;
+  for (const [k, v] of Object.entries(c.limits)) if (Object.prototype.hasOwnProperty.call(CFG, k)) CFG[k] = v;
+  if (c.cache.enabled != null) CACHE_ENABLED = c.cache.enabled;
+  if (c.cache.ttl != null) CACHE_TTL = c.cache.ttl;
+  if (c.cache.max != null) CACHE_MAX = c.cache.max;
+  for (const [k, v] of Object.entries(c.aliases)) { if (v === null) delete ALIASES[k]; else ALIASES[k] = v; }
+  RUNTIME.canary = c.canary;
+  RUNTIME.caps = c.capabilities;
+  RUNTIME.gov = c.governance;
+  RUNTIME.privacy = c.privacy;
+  RUNTIME.redaction = c.redaction;
+  RUNTIME.jsonPolyfill = c.jsonMode.polyfillProviders;
+  RUNTIME.context = c.context;
+  if (c.routing.strategy) state.routing.strategy = c.routing.strategy;
+  if (Array.isArray(c.routing.chain) && c.routing.chain.length) state.routing.chain = c.routing.chain;
+  if (opts.persist) persistNow();
+  return RUNTIME;
+}
+applyRuntimeConfig(runtimeCfg.load(CONFIG_FILE));
 
 let saveTimer = null;
 function persistNow() {
@@ -416,6 +470,73 @@ function percentile(p) {
   if (!metrics.latencies.length) return 0;
   const a = [...metrics.latencies].sort((x, y) => x - y);
   return a[Math.min(a.length - 1, Math.floor(a.length * p))];
+}
+function he(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function prometheusText() {
+  const out = [];
+  const family = (name, help, type, rows) => {
+    out.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`);
+    for (const r of rows) {
+      const labels = r.labels ? '{' + Object.entries(r.labels).map(([k, v]) => `${k}="${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(',') + '}' : '';
+      out.push(name + labels + ' ' + (Number(r.value) || 0));
+    }
+  };
+  family('logic_router_requests_total', 'Requests handled', 'counter', [{ value: metrics.requests }]);
+  family('logic_router_requests_ok_total', 'Successful requests', 'counter', [{ value: metrics.ok }]);
+  family('logic_router_requests_failed_total', 'Failed requests', 'counter', [{ value: metrics.failed }]);
+  family('logic_router_failovers_total', 'Provider failovers', 'counter', [{ value: metrics.failovers }]);
+  family('logic_router_retries_total', 'Upstream retries', 'counter', [{ value: metrics.retries }]);
+  family('logic_router_upstream_timeouts_total', 'Upstream timeouts', 'counter', [{ value: metrics.upstreamTimeouts }]);
+  family('logic_router_queue_timeouts_total', 'Queue timeouts', 'counter', [{ value: metrics.queueTimeouts }]);
+  family('logic_router_shed_total', 'Requests shed under load', 'counter', [{ value: metrics.shed }]);
+  family('logic_router_inflight', 'In-flight upstream calls', 'gauge', [{ value: inflight }]);
+  family('logic_router_queue_depth', 'Queued requests', 'gauge', [{ value: waiters.length }]);
+  family('logic_router_concurrency_limit', 'Effective concurrency limit', 'gauge', [{ value: effectiveLimit() }]);
+  family('logic_router_latency_ms', 'Request latency percentiles', 'gauge', [
+    { labels: { quantile: '0.5' }, value: percentile(0.5) },
+    { labels: { quantile: '0.95' }, value: percentile(0.95) },
+    { labels: { quantile: '0.99' }, value: percentile(0.99) },
+  ]);
+  family('logic_router_cache_hits_total', 'Cache hits', 'counter', [{ value: cacheStats.hits }]);
+  family('logic_router_cache_misses_total', 'Cache misses', 'counter', [{ value: cacheStats.misses }]);
+  family('logic_router_cache_entries', 'Entries in the response cache', 'gauge', [{ value: cache.size }]);
+  family('logic_router_provider_ok_total', 'Upstream successes by provider', 'counter', Object.entries(metrics.providers).map(([n, s]) => ({ labels: { provider: n }, value: s.ok })));
+  family('logic_router_provider_fail_total', 'Upstream failures by provider', 'counter', Object.entries(metrics.providers).map(([n, s]) => ({ labels: { provider: n }, value: s.fail })));
+  family('logic_router_keys', 'Configured upstream keys', 'gauge', [
+    { labels: { state: 'total' }, value: state.keys.length },
+    { labels: { state: 'healthy' }, value: state.keys.filter((k) => k.enabled !== false && k.cb && k.cb.state === 'closed').length },
+    { labels: { state: 'open' }, value: state.keys.filter((k) => k.cb && k.cb.state === 'open').length },
+  ]);
+  family('logic_router_spend_usd_today', 'Estimated paid spend today (USD)', 'gauge', [{ value: paidSpendToday() }]);
+  family('logic_router_uptime_seconds', 'Process uptime', 'gauge', [{ value: Math.floor(process.uptime()) }]);
+  family('logic_router_heap_used_bytes', 'Node heap used', 'gauge', [{ value: process.memoryUsage().heapUsed }]);
+  return out.join('\n') + '\n';
+}
+function statusHtml(auth) {
+  const keys = state.keys || [];
+  const healthy = keys.filter((k) => k.enabled !== false && k.cb && k.cb.state === 'closed').length;
+  const open = keys.filter((k) => k.cb && k.cb.state === 'open').length;
+  const providers = Object.entries(metrics.providers).sort((a, b) => (b[1].ok + b[1].fail) - (a[1].ok + a[1].fail));
+  const hit = cacheStats.hits + cacheStats.misses ? Math.round(cacheStats.hits / (cacheStats.hits + cacheStats.misses) * 1000) / 10 : 0;
+  const day = (state.usage && state.usage.days && state.usage.days[today()]) || {};
+  const rows = providers.map(([n, s]) => `<tr><td>${he(n)}</td><td class="${s.fail ? 'warn' : 'ok'}">${s.ok} ok / ${s.fail} fail</td></tr>`).join('') || '<tr><td colspan="2" class="muted">no upstream calls yet</td></tr>';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="15"><title>Logic Router status</title>
+<style>body{background:#09090b;color:#fafafa;font:14px/1.5 system-ui,sans-serif;margin:0;padding:24px;max-width:760px;margin:auto}h1{font-size:18px;display:flex;gap:10px;align-items:center}h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:#71717a;margin-top:28px}.pill{font-size:11px;padding:2px 8px;border-radius:999px}.ok{color:#34d399}.warn{color:#fbbf24}.muted{color:#71717a}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}.card{border:1px solid rgba(255,255,255,.08);background:#0f0f12;border-radius:10px;padding:12px}.card b{display:block;font-size:20px}.card span{font-size:11px;color:#71717a}table{width:100%;border-collapse:collapse}td{padding:6px 8px;border-bottom:1px solid rgba(255,255,255,.06);font-size:13px}</style></head><body>
+<h1>logic-router <span class="pill ${open ? 'warn' : 'ok'}">${open ? 'degraded' : 'healthy'}</span></h1>
+<div class="grid">
+<div class="card"><b>${metrics.requests}</b><span>requests</span></div>
+<div class="card"><b>${metrics.ok}</b><span>ok</span></div>
+<div class="card"><b>${metrics.failed}</b><span>failed</span></div>
+<div class="card"><b>${inflight}</b><span>in flight</span></div>
+<div class="card"><b>${healthy} / ${keys.length}</b><span>healthy keys</span></div>
+<div class="card"><b>${hit}%</b><span>cache hit rate</span></div>
+<div class="card"><b>${day.requests || 0}</b><span>requests today</span></div>
+<div class="card"><b>${Math.round(process.uptime())}s</b><span>uptime</span></div>
+</div>
+<h2>Providers</h2><table>${rows}</table>
+${auth ? `<h2>Spend</h2><p>Estimated paid spend today: $${paidSpendToday().toFixed(4)}</p>` : '<p class="muted">Spend is hidden on the public status page. Send a bearer token to see it.</p>'}
+<p class="muted">updated ${new Date().toISOString()} · auto-refresh every 15s</p>
+</body></html>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -585,13 +706,17 @@ function routingScore(c, model, task) {
   if (cfg.capabilities && task && !cfg.capabilities.includes(task)) s -= 2;
   return s;
 }
-function candidatesFor(model, task) {
+function candidatesFor(model, task, opts = {}) {
   const alias = ALIASES[model];
-  const target = alias === undefined ? model : alias;
+  // "paid" is a tier selector, not a model id: never filter keys by it.
+  const target = model === 'paid' ? null : (alias === undefined ? model : alias);
   const cfg = state.models[target] || state.models[model];
   if (cfg && cfg.enabled === false) return [];
   const tier = model === 'paid' ? 'paid' : 'free';
   const now = Date.now();
+  const caps = Array.isArray(opts.caps) ? opts.caps : [];
+  const localOnly = !!opts.localOnly || RUNTIME.gov.offline;
+  const localProviders = RUNTIME.privacy.localOnlyProviders || [];
   const primary = [], backups = [];
   for (const k of state.keys) {
     if (k.tier !== tier) continue;
@@ -599,6 +724,15 @@ function candidatesFor(model, task) {
     if (!p || !keyUsable(k, p, now)) continue;
     if (target && p.models.length && !p.models.includes(target)) continue;
     if (cfg && cfg.preferred && cfg.preferred.length && !cfg.preferred.includes(k.provider)) continue;
+    if (localOnly && !localProviders.includes(k.provider)) continue;
+    if (caps.length) {
+      const ok = caps.every((cap) => {
+        const supported = RUNTIME.caps[cap];
+        if (!Array.isArray(supported)) return true; // no declaration: do not block
+        return supported.includes(k.provider) || supported.includes('*');
+      });
+      if (!ok) continue;
+    }
     if (k.cb && k.cb.state === 'half') k.cb.probes++;
     const c = { key: k, provider: p, model: target || p.models[0] || 'gpt-4o-mini' };
     (k.backup ? backups : primary).push(c);
@@ -615,22 +749,39 @@ function candidatesFor(model, task) {
     const pb = b.provider.rpd ? 1 - b.key.requests.day / b.provider.rpd : 1;
     return pb - pa;
   });
+  // Weighted canary / A-B split: the weighted provider is moved to the front
+  // for this request, the rest keep their score order as fallbacks.
+  const splits = RUNTIME.canary[model];
+  if (splits && splits.length > 1 && out.length > 1) {
+    const total = splits.reduce((a, s) => a + s.weight, 0);
+    let r = Math.random() * total, chosen = splits[0].provider;
+    for (const s of splits) { r -= s.weight; if (r <= 0) { chosen = s.provider; break; } }
+    out.sort((a, b) => (b.key.provider === chosen) - (a.key.provider === chosen));
+  }
   return out;
 }
 
-async function waitForCandidate(model, task, timeout) {
+async function waitForCandidate(model, task, timeout, opts = {}) {
   const alias = ALIASES[model];
-  const target = alias === undefined ? model : alias;
+  const target = model === 'paid' ? null : (alias === undefined ? model : alias);
   const tier = model === 'paid' ? 'paid' : 'free';
   const deadline = Date.now() + Math.min(timeout, 10000);
+  const caps = Array.isArray(opts.caps) ? opts.caps : [];
+  const localOnly = !!opts.localOnly || RUNTIME.gov.offline;
+  const localProviders = RUNTIME.privacy.localOnlyProviders || [];
   for (;;) {
-    const ready = candidatesFor(model, task);
+    const ready = candidatesFor(model, task, opts);
     if (ready.length) return ready;
     const now = Date.now();
     const possible = state.keys.some((k) => {
       if (k.tier !== tier) return false;
       const p = resolveProvider(k);
       if (!p || !keyUsable(k, p, now, true)) return false;
+      if (localOnly && !localProviders.includes(k.provider)) return false;
+      if (caps.length && !caps.every((cap) => {
+        const supported = RUNTIME.caps[cap];
+        return !Array.isArray(supported) || supported.includes(k.provider) || supported.includes('*');
+      })) return false;
       return !target || !p.models.length || p.models.includes(target);
     });
     if (!possible || now >= deadline) return [];
@@ -646,13 +797,21 @@ async function callUpstream(c, body, stream) {
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CFG.upstreamTimeout);
+  let ttftTimer = null, ttftHit = false;
+  if (CFG.ttftTimeout) ttftTimer = setTimeout(() => { ttftHit = true; controller.abort(); }, CFG.ttftTimeout);
   try {
     const res = await fetch(c.provider.baseUrl + '/chat/completions', {
       method: 'POST', headers, signal: controller.signal,
       body: JSON.stringify({ ...body, model: c.model, ...(stream ? { stream: true } : {}) }),
     });
+    if (ttftTimer) clearTimeout(ttftTimer);
     return { res, controller, clear: () => clearTimeout(timer) };
-  } catch (e) { clearTimeout(timer); throw e; }
+  } catch (e) {
+    clearTimeout(timer);
+    if (ttftTimer) clearTimeout(ttftTimer);
+    if (ttftHit && e && typeof e === 'object') e.ttft = true;
+    throw e;
+  }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -686,7 +845,11 @@ function readBody(req, limit) {
     req.on('error', (e) => { if (!tooLarge) reject(e); });
   });
 }
-function tokenOf(req) { return (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim(); }
+function tokenOf(req) {
+  const a = req.headers.authorization;
+  if (a) return a.replace(/^Bearer\s+/i, '').trim();
+  return String(req.headers['x-api-key'] || '').trim();
+}
 function authOf(req) {
   const t = tokenOf(req);
   if (!t) return null;
@@ -817,6 +980,16 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'image/svg+xml', 'content-length': LOGO.length, 'cache-control': 'public, max-age=86400' });
       return res.end(LOGO);
     }
+    if (p === '/metrics' && req.method === 'GET') {
+      if (!METRICS_PUBLIC) {
+        const a = authOf(req);
+        if (!a || !a.admin) return json(res, 401, { error: 'unauthorized' });
+      }
+      return text(res, 200, prometheusText(), 'text/plain; version=0.0.4; charset=utf-8');
+    }
+    if (p === '/status' && req.method === 'GET') {
+      return text(res, 200, statusHtml(authOf(req)), 'text/html; charset=utf-8');
+    }
 
     if (p === '/api/auth/login' && req.method === 'POST') {
       const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
@@ -868,6 +1041,12 @@ const server = http.createServer(async (req, res) => {
           alerts: auth.admin ? state.alerts.slice(0, 20) : state.alerts.filter((a) => a.ownerId === auth.id).slice(0, 20),
           load: { inflight, queue: waiters.length, limit: effectiveLimit(), shed: metrics.shed, queueTimeouts: metrics.queueTimeouts },
           catalog: Object.fromEntries(Object.entries(PROVIDERS).map(([id, v]) => [id, { name: v.name, rpm: v.rpm || null, rpd: v.rpd || null, models: v.models, keyHint: v.keyHint }])),
+          runtime: auth.admin ? {
+            configFile: CONFIG_FILE, exists: RUNTIME.exists, errors: RUNTIME.errors, warnings: RUNTIME.warnings,
+            loadedAt: RUNTIME.loadedAt, governance: RUNTIME.gov, canary: RUNTIME.canary,
+            capabilities: RUNTIME.caps, privacy: RUNTIME.privacy, context: RUNTIME.context,
+            spendToday: paidSpendToday(), dlq: DLQ.list(1).length,
+          } : undefined,
         });
       }
       if (p === '/api/master-key' && req.method === 'GET') {
@@ -912,12 +1091,80 @@ const server = http.createServer(async (req, res) => {
           system: sysLog.slice(0, 30),
         });
       }
+      if (p === '/api/explain' && (req.method === 'GET' || req.method === 'POST')) {
+        let model = 'auto', messages = [], caps = [];
+        if (req.method === 'POST') {
+          let b; try { b = JSON.parse(await readBody(req, 65536)); } catch { return json(res, 400, { error: 'invalid JSON' }); }
+          model = typeof b.model === 'string' ? b.model : 'auto';
+          messages = Array.isArray(b.messages) ? b.messages : (b.q ? [{ role: 'user', content: String(b.q) }] : []);
+          caps = Array.isArray(b.capabilities) ? b.capabilities.map(String).slice(0, 8) : [];
+        } else {
+          model = url.searchParams.get('model') || 'auto';
+          const q = url.searchParams.get('q');
+          if (q) messages = [{ role: 'user', content: q }];
+          caps = String(url.searchParams.get('capabilities') || '').split(',').filter(Boolean).slice(0, 8);
+        }
+        const task = model === 'auto' ? taskOf(messages) : null;
+        const candidates = candidatesFor(model, task, { caps });
+        const rows = candidates.slice(0, 12).map((c) => ({
+          provider: c.provider.name, providerId: c.key.provider, key: c.key.id, model: c.model,
+          score: Math.round(routingScore(c, model, task) * 100) / 100,
+          latency: c.key.latency || 0, fails: c.key.fails || 0, breaker: c.key.cb ? c.key.cb.state : 'closed',
+          tier: c.key.tier, backup: !!c.key.backup,
+          remainingRpd: c.provider.rpd ? Math.max(0, c.provider.rpd - c.key.requests.day) : null,
+        }));
+        return json(res, 200, {
+          dryRun: true, model, task, messages: messages.length,
+          strategy: state.routing.strategy, chain: state.routing.chain,
+          canary: RUNTIME.canary[model] || null, requiredCapabilities: caps,
+          candidates: rows, chosen: rows[0] || null, note: 'no upstream request was made',
+        });
+      }
+      if (p === '/api/dlq' && req.method === 'GET') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        return json(res, 200, { file: DLQ.file, entries: DLQ.list(Number(url.searchParams.get('limit')) || 50) });
+      }
+      const dm = p.match(/^\/api\/dlq\/([a-z0-9-]+)$/);
+      if (dm) {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        if (req.method === 'GET') { const e = DLQ.get(dm[1]); return e ? json(res, 200, e) : json(res, 404, { error: 'not found' }); }
+        if (req.method === 'DELETE') return DLQ.remove(dm[1]) ? json(res, 200, { ok: true }) : json(res, 404, { error: 'not found' });
+      }
+      if (p === '/api/config/file' && req.method === 'GET') {
+        return json(res, 200, { file: CONFIG_FILE, exists: RUNTIME.exists, errors: RUNTIME.errors, warnings: RUNTIME.warnings, loadedAt: RUNTIME.loadedAt, config: RUNTIME.config });
+      }
+      if (p === '/api/config/file' && req.method === 'PATCH') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        let b; try { b = JSON.parse(await readBody(req, 65536)); } catch { return json(res, 400, { error: 'invalid JSON' }); }
+        if (!b || typeof b !== 'object' || Array.isArray(b)) return json(res, 400, { error: 'object required' });
+        const merged = { ...RUNTIME.config };
+        for (const [k, v] of Object.entries(b)) merged[k] = (v && typeof v === 'object' && !Array.isArray(v)) ? { ...(merged[k] || {}), ...v } : v;
+        try { fs.writeFileSync(CONFIG_FILE, JSON.stringify(merged, null, 2), { mode: 0o600 }); }
+        catch (e) { return json(res, 500, { error: 'cannot write config: ' + e.message }); }
+        const loaded = runtimeCfg.load(CONFIG_FILE);
+        applyRuntimeConfig(loaded);
+        slog('config-updated', Object.keys(b).join(','));
+        return json(res, 200, { ok: true, errors: loaded.errors, warnings: loaded.warnings, config: loaded.config });
+      }
       if (p === '/api/cache' && req.method === 'GET') return json(res, 200, cacheSnapshot());
       if (p === '/api/cache/clear' && req.method === 'POST') {
         if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        let ns = url.searchParams.get('namespace') || '';
+        if (!ns) {
+          try { const raw = await readBody(req, 4096); if (raw) ns = String(JSON.parse(raw).namespace || ''); } catch {}
+        }
+        ns = ns.slice(0, 60).replace(/[^A-Za-z0-9._-]/g, '');
+        if (ns) {
+          let n = 0;
+          for (const [key, entry] of cache) {
+            if ((entry.namespace || 'default') === ns) { cache.delete(key); cacheStats.bytes -= entry.size; n++; }
+          }
+          slog('cache-cleared', 'namespace ' + ns + ' (' + n + ' entries)');
+          return json(res, 200, { ok: true, namespace: ns, entries: n });
+        }
         cache.clear(); cacheStats.bytes = 0; cacheStats.stored = 0; cacheStats.hits = 0; cacheStats.misses = 0; cacheStats.savedTokens = 0;
         slog('cache-cleared', 'manual');
-        return json(res, 200, { ok: true });
+        return json(res, 200, { ok: true, namespace: null, entries: 'all' });
       }
       if (p === '/api/usage' && req.method === 'GET') {
         const store = auth.admin ? state.usage : userUsage(auth.id);
@@ -1152,6 +1399,44 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
+      if (p === '/v1/embeddings' && req.method === 'POST') {
+        let body;
+        try { body = JSON.parse(await readBody(req, CFG.bodyLimit)); }
+        catch (e) { return json(res, e.code === 'TOO_LARGE' ? 413 : 400, { error: { message: 'invalid JSON' } }); }
+        if (!body || body.input == null) return json(res, 400, { error: { message: 'input is required' } });
+        const requested = typeof body.model === 'string' ? body.model : 'auto';
+        if (!auth.admin && requested !== 'auto') return json(res, 403, { error: { message: 'only auto is available for embeddings', type: 'model_forbidden' } });
+        const q = quotaCheck(auth);
+        if (q) { res.setHeader('Retry-After', String(q.retry)); return json(res, 429, { error: { message: 'quota exceeded', type: q.type } }); }
+        const candidates = await waitForCandidate(requested, 'general', CFG.queueTimeout, {});
+        if (!candidates.length) return json(res, 503, { error: { message: 'no available provider/key for embeddings', type: 'no_provider' } });
+        const errors = [];
+        for (const c of candidates.slice(0, 5)) {
+          c.key.inflight++;
+          try {
+            const r = await fetch(c.provider.baseUrl + '/embeddings', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', authorization: 'Bearer ' + c.key.key },
+              body: JSON.stringify({ model: requested === 'auto' ? c.model : requested, input: body.input, ...(body.encoding_format ? { encoding_format: body.encoding_format } : {}), ...(body.dimensions ? { dimensions: body.dimensions } : {}) }),
+              signal: AbortSignal.timeout(CFG.upstreamTimeout),
+            });
+            if (!r.ok) {
+              errors.push(c.provider.name + ' HTTP ' + r.status + ': ' + (await r.text().catch(() => '')).slice(0, 120));
+              breakerFailure(c.key, r.status === 429 || r.status >= 500 ? parseRetryAfter(r) : 5000);
+              continue;
+            }
+            const out = await r.json();
+            breakerSuccess(c.key);
+            res.setHeader('X-Logic-Provider', c.provider.name);
+            return json(res, 200, out);
+          } catch (e) {
+            errors.push(c.provider.name + ': ' + e.message);
+            breakerFailure(c.key, 3000);
+          } finally { c.key.inflight--; }
+        }
+        return json(res, 502, { error: { message: 'all providers failed for embeddings', type: 'upstream_error', details: errors } });
+      }
+
       if (p === '/v1/chat/completions' && req.method === 'POST') {
         let body;
         try { body = JSON.parse(await readBody(req, CFG.bodyLimit)); }
@@ -1167,20 +1452,55 @@ const server = http.createServer(async (req, res) => {
           res.setHeader('Retry-After', String(q.retry));
           return json(res, 429, { error: { message: 'quota exceeded', type: q.type } });
         }
-        const paid = requested === 'paid';
+        let paid = requested === 'paid';
+        const localOnly = body.privacy === 'local-only' || String(req.headers['x-logic-privacy'] || '').toLowerCase() === 'local-only';
+        const caps = [...new Set([
+          ...String(req.headers['x-logic-capabilities'] || '').split(','),
+          ...(Array.isArray(body.capabilities) ? body.capabilities : []),
+        ].map((x) => String(x).trim()).filter(Boolean))].slice(0, 8);
+        delete body.privacy; delete body.capabilities;
+        if (RUNTIME.gov.freeOnly && paid) {
+          return json(res, 403, { error: { message: 'free-only mode is on: paid routes are blocked', type: 'free_only' } });
+        }
+        if (localOnly && !(RUNTIME.privacy.localOnlyProviders || []).length) {
+          return json(res, 503, { error: { message: 'local-only request, but no local provider is configured', type: 'no_local_provider' } });
+        }
+        if (paid && RUNTIME.gov.dailySpendCap > 0) {
+          const spent = paidSpendToday();
+          if (spent >= RUNTIME.gov.dailySpendCap) {
+            return json(res, 402, { error: { message: 'daily spend cap reached', type: 'budget_exhausted', spent, cap: RUNTIME.gov.dailySpendCap } });
+          }
+          if (spent >= RUNTIME.gov.dailySpendCap * 0.9) { paid = false; res.setHeader('x-logic-router-budget', 'downgraded'); }
+        }
+        if (RUNTIME.gov.loopGuard) {
+          const loop = promptTools.detectLoop(body.messages);
+          if (loop.looped) {
+            return json(res, 409, { error: { message: `agent loop detected (${loop.repeats} repeated ${loop.role} turns): break the cycle or set governance.loopGuard=false`, type: 'agent_loop' } });
+          }
+        }
+        if (RUNTIME.context.maxTokens) {
+          const trimmed = promptTools.trimMessages(body.messages, RUNTIME.context.maxTokens, RUNTIME.context.keepRecent);
+          if (trimmed.trimmed) { body.messages = trimmed.messages; res.setHeader('x-logic-router-trimmed', String(trimmed.trimmed)); }
+        }
+        res.setHeader('x-logic-est-tokens', String(promptTools.estimateTokens(body.messages, body.tools)));
         const task = requested === 'auto' ? taskOf(body.messages) : null;
         res.setHeader('x-logic-router-task', task || 'exact');
         const wantStream = !!body.stream;
         const noCache = body.cache === false || (body.cache_control && body.cache_control.type === 'no-cache');
         delete body.cache; delete body.cache_control;
-        const ckey = cacheKey(requested, body);
-        const cacheable = CACHE_ENABLED && !wantStream && !noCache;
+        const namespace = String(req.headers['x-logic-namespace'] || body.namespace || 'default').slice(0, 60).replace(/[^A-Za-z0-9._-]/g, '') || 'default';
+        delete body.namespace;
+        const idemKey = String(req.headers['idempotency-key'] || '').slice(0, 120);
+        const ckey = idemKey && !wantStream ? 'idem:' + idemKey : cacheKey(requested, body, namespace);
+        const cacheable = (CACHE_ENABLED || (idemKey && !wantStream)) && !wantStream && !noCache;
 
         if (cacheable) {
           const hit = cacheGet(ckey, auth.id, paid);
           if (hit) {
             metrics.requests++; metrics.ok++; recordLatency(0);
             res.setHeader('x-logic-router-cache', 'HIT');
+            res.setHeader('X-Logic-Cache', 'HIT');
+            res.setHeader('X-Logic-Provider', hit.provider || 'cache');
             accessLog({ rid, ownerId: auth.id, status: 200, cache: 'HIT', model: requested });
             return json(res, 200, hit.value);
           }
@@ -1190,6 +1510,7 @@ const server = http.createServer(async (req, res) => {
             if (shared) {
               metrics.requests++; metrics.ok++; cacheStats.coalesced++;
               res.setHeader('x-logic-router-cache', 'COALESCED');
+              res.setHeader('X-Logic-Cache', 'COALESCED');
               accessLog({ rid, ownerId: auth.id, status: 200, cache: 'COALESCED', model: requested });
               return json(res, 200, shared);
             }
@@ -1214,15 +1535,22 @@ const server = http.createServer(async (req, res) => {
         metrics.requests++;
         const payload = { ...body };
         delete payload.model; delete payload._droidrush; delete payload._keyId;
+        if (RUNTIME.privacy.redact && !localOnly) {
+          const red = promptTools.redactMessages(payload.messages, RUNTIME.redaction.patterns);
+          payload.messages = red.messages;
+          if (Object.keys(red.summary).length) res.setHeader('x-logic-router-redacted', Object.keys(red.summary).join(','));
+        }
+        const jsonMode = !!(body.response_format && body.response_format.type === 'json_object');
         const errors = [];
         try {
-          const candidates = await waitForCandidate(requested, task, CFG.queueTimeout);
+          const candidates = await waitForCandidate(requested, task, CFG.queueTimeout, { caps, localOnly });
           if (!candidates.length) {
             if (cacheable) {
               const stale = cacheGetStale(ckey);
               if (stale) {
                 cacheStats.stale++;
                 res.setHeader('x-logic-router-cache', 'STALE');
+                res.setHeader('X-Logic-Cache', 'STALE');
                 accessLog({ rid, ownerId: auth.id, status: 200, cache: 'STALE', model: requested });
                 if (shared) shared.resolve(stale.value);
                 return json(res, 200, stale.value);
@@ -1235,7 +1563,9 @@ const server = http.createServer(async (req, res) => {
               c.key.inflight++;
               const callStart = Date.now();
               let call;
-              try { call = await callUpstream(c, payload, wantStream); }
+              const polyfillJson = jsonMode && !wantStream && RUNTIME.jsonPolyfill.includes(c.key.provider);
+              const callPayload = polyfillJson ? { ...payload, messages: promptTools.withJsonInstruction(payload.messages) } : payload;
+              try { call = await callUpstream(c, callPayload, wantStream); }
               catch (e) {
                 c.key.inflight--;
                 const timeout = e.name === 'AbortError';
@@ -1278,45 +1608,86 @@ const server = http.createServer(async (req, res) => {
 
                 if (wantStream) {
                   call.clear();
-                  res.writeHead(200, { 'content-type': up.headers.get('content-type') || 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-logic-router-provider': c.provider.name });
                   const reader = up.body.getReader();
+                  let first;
+                  // Read the first chunk before committing headers: a stream
+                  // that dies immediately can still fail over to the next key.
+                  try { first = await reader.read(); }
+                  catch (e) {
+                    reader.releaseLock();
+                    metrics.upstreamTimeouts++;
+                    metrics.failovers++;
+                    breakerFailure(c.key, 5000);
+                    providerStat(c.provider.name).fail++;
+                    errors.push(c.provider.name + ': stream failed before first chunk');
+                    continue;
+                  }
+                  res.setHeader('X-Logic-Cache', 'MISS');
+                  res.setHeader('X-Logic-Provider', c.provider.name);
+                  res.writeHead(200, { 'content-type': up.headers.get('content-type') || 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-logic-router-provider': c.provider.name });
                   let idle = setTimeout(() => { call.controller.abort(); slog('stream-idle', c.provider.name + ' stalled'); }, CFG.streamIdle);
                   const resetIdle = () => { clearTimeout(idle); idle = setTimeout(() => call.controller.abort(), CFG.streamIdle); };
                   let streamChars = 0;
                   const inputChars = (payload.messages || []).reduce((a, m) => a + String(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')).length, 0);
+                  // Track the tail so a missing terminal [DONE] can be appended.
+                  let tail = Buffer.alloc(0);
+                  const push = (value) => {
+                    streamChars += value.length;
+                    tail = Buffer.concat([tail, Buffer.from(value)]);
+                    if (tail.length > 512) tail = tail.subarray(tail.length - 512);
+                    res.write(Buffer.from(value));
+                  };
+                  let interrupted = null;
                   try {
+                    if (!first.done && first.value) { resetIdle(); push(first.value); }
                     for (;;) {
                       const { done, value } = await reader.read();
                       if (done) break;
                       resetIdle();
-                      streamChars += value.length;
-                      res.write(Buffer.from(value));
+                      push(value);
                     }
-                  } catch (e) {
+                  } catch (e) { interrupted = e; }
+                  finally {
+                    clearTimeout(idle); reader.releaseLock();
+                    if (!tail.includes(Buffer.from('[DONE]')) && !res.writableEnded) res.write('data: [DONE]\n\n');
+                    res.end();
+                  }
+                  if (interrupted) {
                     metrics.upstreamTimeouts++;
-                    if (!res.writableEnded) res.write('data: {"error":{"message":"upstream stream interrupted"}}\n\ndata: [DONE]\n\n');
-                  } finally {
-                    clearTimeout(idle); reader.releaseLock(); res.end();
+                    DLQ.write({ ownerId: auth.id, model: requested, task, status: 502, error: 'stream interrupted after partial output', body: { model: requested, messages: payload.messages, stream: true } });
                   }
                   const estimated = { prompt_tokens: Math.ceil(inputChars / 4), completion_tokens: Math.ceil(streamChars / 4) };
                   c.key.requests.tokenMin += estimated.prompt_tokens + estimated.completion_tokens;
                   c.key.requests.tokenDay += estimated.prompt_tokens + estimated.completion_tokens;
                   recordUsage(auth.id, c.provider.name, true, estimated, paid);
-                  accessLog({ rid, ownerId: auth.id, status: 200, provider: c.provider.name, model: c.model, stream: true, tokensIn: estimated.prompt_tokens, tokensOut: estimated.completion_tokens, estimated: true, ms: Date.now() - t0 });
+                  accessLog({ rid, ownerId: auth.id, status: 200, provider: c.provider.name, model: c.model, stream: true, interrupted: !!interrupted, tokensIn: estimated.prompt_tokens, tokensOut: estimated.completion_tokens, estimated: true, ms: Date.now() - t0 });
                   metrics.ok++; adapt(true);
                   return;
                 }
-                const result = await up.json();
+                let result = await up.json();
+                if (polyfillJson) {
+                  const content = result && result.choices && result.choices[0] && result.choices[0].message && result.choices[0].message.content;
+                  if (promptTools.parseJsonLoose(content) === null) {
+                    const repair = { ...payload, messages: [...payload.messages, { role: 'assistant', content: String(content || '') }, { role: 'user', content: 'That was not valid JSON. Reply with only one valid JSON object, no markdown fences.' }] };
+                    try {
+                      const second = await callUpstream(c, repair, false);
+                      if (second.res.ok) result = await second.res.json();
+                      second.clear();
+                    } catch (e) { /* keep the first result */ }
+                  }
+                }
                 const tin = Math.max(0, Number(result.usage && result.usage.prompt_tokens) || 0);
                 const tout = Math.max(0, Number(result.usage && result.usage.completion_tokens) || 0);
                 c.key.requests.tokenMin += tin + tout;
                 c.key.requests.tokenDay += tin + tout;
                 if (!result.usage) result.usage = {};
                 result.usage.provider = c.provider.name;
-                cacheSet(ckey, result, { model: c.model, provider: c.provider.name, tokensIn: tin, tokensOut: tout });
+                cacheSet(ckey, result, { model: c.model, provider: c.provider.name, tokensIn: tin, tokensOut: tout, namespace, force: !!idemKey });
                 recordUsage(auth.id, c.provider.name, true, result.usage, paid);
                 accessLog({ rid, ownerId: auth.id, status: 200, provider: c.provider.name, model: c.model, ms: Date.now() - t0, tokensIn: tin, tokensOut: tout });
                 if (shared) shared.resolve(result);
+                res.setHeader('X-Logic-Cache', 'MISS');
+                res.setHeader('X-Logic-Provider', c.provider.name);
                 metrics.ok++; adapt(true);
                 return json(res, 200, result);
               } finally {
@@ -1330,12 +1701,18 @@ const server = http.createServer(async (req, res) => {
             if (stale) {
               cacheStats.stale++;
               res.setHeader('x-logic-router-cache', 'STALE');
+              res.setHeader('X-Logic-Cache', 'STALE');
               if (shared) shared.resolve(stale.value);
               return json(res, 200, stale.value);
             }
           }
           if (shared) shared.resolve(null);
           metrics.failed++; adapt(false);
+          DLQ.write({
+            ownerId: auth.id, model: requested, task, status: 502,
+            error: errors.join('; ').slice(0, 500), attempts: errors.length,
+            body: { model: requested, messages: payload.messages, stream: wantStream },
+          });
           accessLog({ rid, ownerId: auth.id, status: 502, errors: errors.length, ms: Date.now() - t0 });
           return json(res, 502, { error: { message: 'all providers failed', type: 'upstream_error', details: errors } });
         } finally {
@@ -1343,6 +1720,57 @@ const server = http.createServer(async (req, res) => {
           recordLatency(Date.now() - t0);
           release();
         }
+      }
+
+      if (p === '/v1/messages' && req.method === 'POST') {
+        let body;
+        try { body = JSON.parse(await readBody(req, CFG.bodyLimit)); }
+        catch (e) { return json(res, e.code === 'TOO_LARGE' ? 413 : 400, { error: { message: 'invalid JSON' } }); }
+        if (!body || !Array.isArray(body.messages)) return json(res, 400, { error: { message: 'messages must be an array' } });
+        const known = new Set(['auto', 'paid', ...Object.keys(ALIASES), ...Object.keys(state.models)]);
+        for (const k of state.keys) for (const m of k.models || []) known.add(m);
+        const openai = anthropic.toOpenAI(body, { knownModels: known });
+        const selfUrl = `http://${HOST}:${server.address().port}/v1/chat/completions`;
+        const headers = { 'content-type': 'application/json' };
+        if (req.headers.authorization) headers.authorization = req.headers.authorization;
+        else if (req.headers['x-api-key']) headers.authorization = 'Bearer ' + req.headers['x-api-key'];
+        let upstream;
+        try { upstream = await fetch(selfUrl, { method: 'POST', headers, body: JSON.stringify(openai) }); }
+        catch (e) { return json(res, 502, { error: { message: 'internal proxy failed: ' + e.message } }); }
+        if (!upstream.ok) {
+          const detail = await upstream.text().catch(() => '');
+          return text(res, upstream.status, detail, upstream.headers.get('content-type') || 'application/json');
+        }
+        if (!body.stream) {
+          const result = await upstream.json();
+          return json(res, 200, anthropic.fromOpenAI(result, body.model));
+        }
+        const tr = anthropic.streamTranslator(body.model);
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-logic-router-provider': upstream.headers.get('x-logic-router-provider') || 'logic-router' });
+        res.write(tr.start());
+        const reader = upstream.body.getReader(), dec = new TextDecoder();
+        let buf = '';
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            let i;
+            while ((i = buf.indexOf('\n')) >= 0) {
+              const line = buf.slice(0, i).trim();
+              buf = buf.slice(i + 1);
+              if (!line.startsWith('data:')) continue;
+              const payload = line.slice(5).trim();
+              if (!payload || payload === '[DONE]') continue;
+              try { const s = tr.chunk(JSON.parse(payload)); if (s) res.write(s); } catch {}
+            }
+          }
+        } finally {
+          reader.releaseLock();
+          res.write(tr.finish());
+          res.end();
+        }
+        return;
       }
       return json(res, 404, { error: { message: 'not found' } });
     }
@@ -1370,6 +1798,13 @@ function listen() {
 async function boot() {
   await restoreRemoteState();
   normalizeState();
+  // Re-apply declarative config after a restored state so routing settings
+  // from router.config.json win over a stale dataset.
+  applyRuntimeConfig(runtimeCfg.load(CONFIG_FILE));
+  runtimeCfg.watch(CONFIG_FILE, (loaded) => {
+    applyRuntimeConfig(loaded);
+    slog('config-reloaded', CONFIG_FILE + (loaded.errors.length ? ' errors: ' + loaded.errors.join('; ') : ''));
+  });
   // A host-provided token always wins, including after a restored state.
   if (process.env.ADMIN_TOKEN) state.token = process.env.ADMIN_TOKEN;
 if (process.env.MASTER_API_KEY) state.masterKey = process.env.MASTER_API_KEY;
@@ -1381,9 +1816,12 @@ if (process.env.MASTER_API_KEY) state.masterKey = process.env.MASTER_API_KEY;
     queueRemoteSave();
   }
   await listen();
-  console.log(`Logic Router ready → http://${HOST}:${PORT}`);
+  const addr = server.address();
+  const shownPort = addr && addr.port ? addr.port : PORT;
+  console.log(`Logic Router ready → http://${HOST}:${shownPort}`);
   console.log(`UI: ${PUBLIC_URL}/   Health: ${PUBLIC_URL}/health`);
   console.log(`Limits: ${CFG.maxInflight} in flight, ${CFG.maxQueue} queued, ${CFG.keyInflight} per key`);
+  if (RUNTIME.exists) console.log(`Config: ${CONFIG_FILE}${RUNTIME.errors.length ? ' (errors: ' + RUNTIME.errors.join('; ') + ')' : ''}`);
   if (!process.env.ADMIN_TOKEN) console.log(`Local token: ${state.token}`);
 }
 boot().catch((e) => { slog('listen-failed', e.message); process.exit(1); });

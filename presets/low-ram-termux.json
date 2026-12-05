@@ -1,0 +1,7 @@
+{
+  "$schema": "../router.config.schema.json",
+  "limits": { "maxInflight": 8, "maxQueue": 64, "keyInflight": 2, "upstreamTimeout": 60000, "ttftTimeout": 30000, "streamIdle": 20000 },
+  "cache": { "enabled": true, "ttl": 300000, "max": 100 },
+  "context": { "maxTokens": 32000, "keepRecent": 4 },
+  "governance": { "loopGuard": true, "freeOnly": false, "dailySpendCap": 0, "offline": false }
+}

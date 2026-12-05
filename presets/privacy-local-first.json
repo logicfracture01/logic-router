@@ -1,0 +1,7 @@
+{
+  "$schema": "../router.config.schema.json",
+  "governance": { "freeOnly": false, "offline": false, "dailySpendCap": 0, "loopGuard": true },
+  "privacy": { "redact": true, "localOnlyProviders": ["custom"] },
+  "redaction": { "patterns": ["api_keys", "emails", "phones", "jwts"] },
+  "capabilities": { "vision": ["custom"], "tool_calling": ["custom"] }
+}
