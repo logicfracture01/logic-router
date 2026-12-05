@@ -92,7 +92,7 @@ function bumpUsage(store, provider, ok, tin, tout, saved) {
   const keys = Object.keys(store.days).sort();
   while (keys.length > 30) delete store.days[keys.shift()];
 }
-function recordUsage(actorId, provider, ok, usage, paid) {
+function recordUsage(actorId, provider, ok, usage, paid, task) {
   if (!state.usage) state.usage = freshUsage();
   const tin = Math.max(0, Number(usage && usage.prompt_tokens) || 0);
   const tout = Math.max(0, Number(usage && usage.completion_tokens) || 0);
@@ -101,12 +101,47 @@ function recordUsage(actorId, provider, ok, usage, paid) {
   bumpUsage(state.usage, provider, ok, tin, tout, saved);
   const uu = userUsage(actorId);
   bumpUsage(uu, provider, ok, tin, tout, saved);
+  if (task) {
+    for (const store of [state.usage, uu]) {
+      const d = usageBucket(store);
+      if (!d.tasks) d.tasks = {};
+      d.tasks[task] = (d.tasks[task] || 0) + 1;
+    }
+  }
   if (paid) {
     const cost = (tin * PAID_RATE_IN + tout * PAID_RATE_OUT) / 1e6;
     uu.paid.requests++; uu.paid.tokensIn += tin; uu.paid.tokensOut += tout;
     uu.paid.estCost += cost;
     usageBucket(state.usage).paidCost = (usageBucket(state.usage).paidCost || 0) + cost;
     usageBucket(uu).paidCost = (usageBucket(uu).paidCost || 0) + cost;
+    maybeSpendAlert();
+  }
+}
+function recordError(provider, status) {
+  if (!state.usage) state.usage = freshUsage();
+  const d = usageBucket(state.usage);
+  if (!d.errors) d.errors = {};
+  const bucket = d.errors[provider] || (d.errors[provider] = {});
+  const kind = status === 'timeout' ? 'timeout' : String(Math.floor(Number(status) / 100) * 100 || status || 'unknown');
+  bucket[kind] = (bucket[kind] || 0) + 1;
+}
+let spendAlerts = { day: null, seen: {} };
+function maybeSpendAlert() {
+  const cap = RUNTIME.gov.dailySpendCap;
+  const url = RUNTIME.gov.spendWebhook;
+  if (!url || !cap) return;
+  const spent = paidSpendToday();
+  const pct = (spent / cap) * 100;
+  const day = today();
+  if (spendAlerts.day !== day) spendAlerts = { day, seen: {} };
+  for (const threshold of [50, 80, 90, 100]) {
+    if (pct < threshold || spendAlerts.seen[threshold]) continue;
+    spendAlerts.seen[threshold] = true;
+    fetch(url, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'spend-alert', threshold, spent, cap, day, at: new Date().toISOString() }),
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => {});
   }
 }
 function paidSpendToday() {
@@ -217,7 +252,7 @@ function freshState() {
   return {
     token: process.env.ADMIN_TOKEN || crypto.randomBytes(18).toString('base64url'),
     masterKey: crypto.randomBytes(24).toString('base64url'), users: [], keys: [], log: [], usage: freshUsage(),
-    models: {}, routing: { strategy: 'auto', chain: [] }, backups: [], alerts: [],
+    models: {}, routing: { strategy: 'auto', chain: [] }, backups: [], alerts: [], prompts: {},
   };
 }
 function freshUserCounters() { const n = Date.now(); return { minStamp: Math.floor(n / 60000), min: 0, dayStamp: new Date(n).toISOString().slice(0, 10), day: 0 }; }
@@ -238,6 +273,7 @@ function normalizeState() {
   if (!state.usage.providers) state.usage.providers = {};
   if (!state.usage.users) state.usage.users = {};
   if (!state.models || typeof state.models !== 'object') state.models = {};
+  if (!state.prompts || typeof state.prompts !== 'object') state.prompts = {};
   if (!state.routing || typeof state.routing !== 'object') state.routing = { strategy: 'auto', chain: [] };
   if (!Array.isArray(state.routing.chain)) state.routing.chain = [];
   for (const u of state.users) {
@@ -286,16 +322,47 @@ if (process.env.MASTER_API_KEY) state.masterKey = process.env.MASTER_API_KEY;
 const runtimeCfg = require('./lib/runtime-config');
 const promptTools = require('./lib/prompt-tools');
 const anthropic = require('./lib/anthropic');
+const guardrails = require('./lib/guardrails');
+const otel = require('./lib/otel');
 const { createDLQ } = require('./lib/dlq');
 const CONFIG_FILE = process.env.ROUTER_CONFIG || path.join(ROOT, 'router.config.json');
 const DLQ = createDLQ(process.env.DLQ_DIR || path.join(path.dirname(STATE_FILE), 'dlq'));
 const METRICS_PUBLIC = process.env.METRICS_PUBLIC === '1';
 const RUNTIME = {
   config: runtimeCfg.defaults(), file: CONFIG_FILE, exists: false, errors: [], warnings: [], loadedAt: null,
-  canary: {}, caps: {}, gov: { freeOnly: false, offline: false, dailySpendCap: 0, loopGuard: true },
+  canary: {}, caps: {}, gov: { freeOnly: false, offline: false, dailySpendCap: 0, loopGuard: true, spendWebhook: '' },
   privacy: { redact: false, localOnlyProviders: [] }, redaction: { patterns: [] },
   jsonPolyfill: [], context: { maxTokens: 0, keepRecent: 6 },
+  security: { toolFirewall: { enabled: false, mode: 'flag', patterns: [] }, outputGuardrails: { enabled: false, patterns: [], maxChars: 0, requireJson: false }, promptInjection: { enabled: false } },
+  otel: { endpoint: '', serviceName: 'logic-router' },
+  pricing: { file: '', url: '' },
 };
+let PRICING = null;
+function applyPricing(cfg) {
+  try {
+    const file = cfg.file ? (path.isAbsolute(cfg.file) ? cfg.file : path.join(ROOT, cfg.file)) : path.join(ROOT, 'providers.pricing.json');
+    if (!fs.existsSync(file)) return;
+    const reg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const [id, rate] of Object.entries(reg.providers || {})) {
+      if (rate && typeof rate.in === 'number') USAGE_RATES[id] = { in: rate.in, out: typeof rate.out === 'number' ? rate.out : rate.in };
+    }
+    PRICING = { ...reg, file, syncedAt: new Date().toISOString() };
+  } catch (e) { slog('pricing-load-failed', e.message); }
+}
+function syncPricing(cfg) {
+  if (!cfg.url) return;
+  fetch(cfg.url, { signal: AbortSignal.timeout(5000) })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((reg) => {
+      if (!reg || !reg.providers) return;
+      for (const [id, rate] of Object.entries(reg.providers)) {
+        if (rate && typeof rate.in === 'number') USAGE_RATES[id] = { in: rate.in, out: typeof rate.out === 'number' ? rate.out : rate.in };
+      }
+      PRICING = { ...(PRICING || {}), ...reg, syncedAt: new Date().toISOString() };
+      slog('pricing-synced', Object.keys(reg.providers).length + ' providers from ' + cfg.url);
+    })
+    .catch((e) => slog('pricing-sync-failed', e.message));
+}
 function applyRuntimeConfig(loaded, opts = {}) {
   RUNTIME.config = loaded.config; RUNTIME.exists = loaded.exists;
   RUNTIME.errors = loaded.errors; RUNTIME.warnings = loaded.warnings;
@@ -313,6 +380,11 @@ function applyRuntimeConfig(loaded, opts = {}) {
   RUNTIME.redaction = c.redaction;
   RUNTIME.jsonPolyfill = c.jsonMode.polyfillProviders;
   RUNTIME.context = c.context;
+  RUNTIME.security = c.security;
+  RUNTIME.otel = c.otel;
+  RUNTIME.pricing = c.pricing;
+  otel.configure(c.otel);
+  applyPricing(c.pricing);
   if (c.routing.strategy) state.routing.strategy = c.routing.strategy;
   if (Array.isArray(c.routing.chain) && c.routing.chain.length) state.routing.chain = c.routing.chain;
   if (opts.persist) persistNow();
@@ -347,6 +419,7 @@ function hashState() {
     keys: state.keys.map((k) => ({ id: k.id, ownerId: k.ownerId, tier: k.tier, provider: k.provider, key: k.key, label: k.label, baseUrl: k.baseUrl, models: k.models, enabled: k.enabled, backup: k.backup })),
     models: state.models,
     routing: state.routing,
+    prompts: state.prompts || {},
   };
   return crypto.createHash('sha256').update(JSON.stringify(durable)).digest('hex');
 }
@@ -561,7 +634,7 @@ function pump() {
     });
   }
 }
-function acquireSlot() {
+function acquireSlot(priority = 0) {
   if (inflight < effectiveLimit()) {
     inflight++;
     let released = false;
@@ -575,6 +648,7 @@ function acquireSlot() {
     const w = {
       resolve,
       reject,
+      priority,
       timer: setTimeout(() => {
         const i = waiters.indexOf(w);
         if (i >= 0) waiters.splice(i, 1);
@@ -582,7 +656,10 @@ function acquireSlot() {
         reject(Object.assign(new Error('request waited too long'), { code: 'QUEUE_TIMEOUT' }));
       }, CFG.queueTimeout),
     };
-    waiters.push(w);
+    // Interactive requests jump ahead of batch work, FIFO within a lane.
+    let idx = waiters.length;
+    while (idx > 0 && (waiters[idx - 1].priority || 0) < priority) idx--;
+    waiters.splice(idx, 0, w);
   });
 }
 function adapt(success) {
@@ -1045,7 +1122,9 @@ const server = http.createServer(async (req, res) => {
             configFile: CONFIG_FILE, exists: RUNTIME.exists, errors: RUNTIME.errors, warnings: RUNTIME.warnings,
             loadedAt: RUNTIME.loadedAt, governance: RUNTIME.gov, canary: RUNTIME.canary,
             capabilities: RUNTIME.caps, privacy: RUNTIME.privacy, context: RUNTIME.context,
-            spendToday: paidSpendToday(), dlq: DLQ.list(1).length,
+            security: RUNTIME.security, otel: { enabled: otel.enabled(), endpoint: RUNTIME.otel.endpoint || '' },
+            pricing: PRICING ? { version: PRICING.version, updated: PRICING.updated, providers: Object.keys(PRICING.providers || {}).length } : null,
+            spendToday: paidSpendToday(), dlq: DLQ.list(1).length, prompts: Object.keys(state.prompts || {}).length,
           } : undefined,
         });
       }
@@ -1123,6 +1202,51 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/dlq' && req.method === 'GET') {
         if (!auth.admin) return json(res, 403, { error: 'admin only' });
         return json(res, 200, { file: DLQ.file, entries: DLQ.list(Number(url.searchParams.get('limit')) || 50) });
+      }
+      if (p === '/api/errors' && req.method === 'GET') {
+        const days = Object.entries(state.usage.days || {}).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 7);
+        const byProvider = {};
+        for (const [, d] of days) {
+          for (const [prov, kinds] of Object.entries(d.errors || {})) {
+            const bucket = byProvider[prov] || (byProvider[prov] = {});
+            for (const [kind, n] of Object.entries(kinds)) bucket[kind] = (bucket[kind] || 0) + n;
+          }
+        }
+        return json(res, 200, {
+          window: '7d',
+          days: days.map(([day, d]) => ({ day, requests: d.requests || 0, fail: d.fail || 0, errors: d.errors || {}, tasks: d.tasks || {} })),
+          byProvider,
+        });
+      }
+      if (p === '/api/prompts' && req.method === 'GET') {
+        return json(res, 200, { prompts: state.prompts || {} });
+      }
+      if (p === '/api/prompts' && req.method === 'POST') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        let b; try { b = JSON.parse(await readBody(req, 65536)); } catch { return json(res, 400, { error: 'invalid JSON' }); }
+        const name = String(b.name || '').replace(/^@/, '').trim().slice(0, 60);
+        const template = String(b.template || '').slice(0, 20000);
+        if (!/^[\w.-]+$/.test(name)) return json(res, 400, { error: 'name must be letters, numbers, dot, dash or underscore' });
+        if (!template.trim()) return json(res, 400, { error: 'template required' });
+        if (!state.prompts) state.prompts = {};
+        if (!state.prompts[name] && Object.keys(state.prompts).length >= 200) return json(res, 400, { error: 'prompt limit reached' });
+        state.prompts[name] = { template, updated: new Date().toISOString() };
+        persistNow();
+        return json(res, 200, { ok: true, name, prompt: state.prompts[name] });
+      }
+      const pm = p.match(/^\/api\/prompts\/([\w.-]+)$/);
+      if (pm) {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        const entry = state.prompts && state.prompts[pm[1]];
+        if (req.method === 'GET') return entry ? json(res, 200, { name: pm[1], ...entry }) : json(res, 404, { error: 'not found' });
+        if (req.method === 'DELETE') {
+          if (!entry) return json(res, 404, { error: 'not found' });
+          delete state.prompts[pm[1]]; persistNow();
+          return json(res, 200, { ok: true });
+        }
+      }
+      if (p === '/api/pricing' && req.method === 'GET') {
+        return json(res, 200, { registry: PRICING, effective: USAGE_RATES, paid: { in: PAID_RATE_IN, out: PAID_RATE_OUT } });
       }
       const dm = p.match(/^\/api\/dlq\/([a-z0-9-]+)$/);
       if (dm) {
@@ -1443,6 +1567,17 @@ const server = http.createServer(async (req, res) => {
         catch (e) { return json(res, e.code === 'TOO_LARGE' ? 413 : 400, { error: { message: e.code === 'TOO_LARGE' ? 'request body too large' : 'invalid JSON' } }); }
         if (!body || !Array.isArray(body.messages)) return json(res, 400, { error: { message: 'messages must be an array' } });
 
+        const tplName = String(body.template || '').replace(/^@/, '').trim();
+        if (tplName) {
+          const tpl = state.prompts && state.prompts[tplName];
+          if (!tpl) return json(res, 400, { error: { message: 'unknown prompt template @' + tplName } });
+          const vars = body.template_vars && typeof body.template_vars === 'object' ? body.template_vars : {};
+          const rendered = String(tpl.template).replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, k) => (vars[k] != null ? String(vars[k]) : '{{' + k + '}}'));
+          body.messages.unshift({ role: 'system', content: rendered });
+        }
+        delete body.template; delete body.template_vars;
+        const priority = /^(interactive|high)$/i.test(String(req.headers['x-logic-priority'] || '')) ? 1 : 0;
+
         const requested = typeof body.model === 'string' ? body.model : 'auto';
         if (!auth.admin && requested !== 'auto' && requested !== 'paid') {
           return json(res, 403, { error: { message: 'only auto and paid models are available', type: 'model_forbidden' } });
@@ -1478,6 +1613,13 @@ const server = http.createServer(async (req, res) => {
             return json(res, 409, { error: { message: `agent loop detected (${loop.repeats} repeated ${loop.role} turns): break the cycle or set governance.loopGuard=false`, type: 'agent_loop' } });
           }
         }
+        if (RUNTIME.security.promptInjection.enabled) {
+          const suspicious = body.messages
+            .filter((m) => m.role === 'tool')
+            .map((m) => guardrails.scanInjection(typeof m.content === 'string' ? m.content : JSON.stringify(m.content || '')))
+            .filter((r) => r.suspicious);
+          if (suspicious.length) res.setHeader('x-logic-injection-warning', String(suspicious.length));
+        }
         if (RUNTIME.context.maxTokens) {
           const trimmed = promptTools.trimMessages(body.messages, RUNTIME.context.maxTokens, RUNTIME.context.keepRecent);
           if (trimmed.trimmed) { body.messages = trimmed.messages; res.setHeader('x-logic-router-trimmed', String(trimmed.trimmed)); }
@@ -1501,6 +1643,7 @@ const server = http.createServer(async (req, res) => {
             res.setHeader('x-logic-router-cache', 'HIT');
             res.setHeader('X-Logic-Cache', 'HIT');
             res.setHeader('X-Logic-Provider', hit.provider || 'cache');
+            otel.exportSpan(otel.makeSpan({ model: requested, provider: hit.provider || 'cache', task, status: 200 }));
             accessLog({ rid, ownerId: auth.id, status: 200, cache: 'HIT', model: requested });
             return json(res, 200, hit.value);
           }
@@ -1524,7 +1667,7 @@ const server = http.createServer(async (req, res) => {
           inflightByKey.set(ckey, shared);
         }
         let release;
-        try { release = await acquireSlot(); }
+        try { release = await acquireSlot(priority); }
         catch (e) {
           if (shared) { inflightByKey.delete(ckey); shared.resolve(null); }
           const overloaded = e.code === 'OVERLOAD' || e.code === 'QUEUE_TIMEOUT';
@@ -1533,6 +1676,7 @@ const server = http.createServer(async (req, res) => {
         }
         const t0 = Date.now();
         metrics.requests++;
+        const span = (status, provider, tin, tout) => otel.exportSpan(otel.makeSpan({ model: requested, provider, task, status, tokensIn: tin, tokensOut: tout, startMs: t0 }));
         const payload = { ...body };
         delete payload.model; delete payload._droidrush; delete payload._keyId;
         if (RUNTIME.privacy.redact && !localOnly) {
@@ -1573,7 +1717,8 @@ const server = http.createServer(async (req, res) => {
                 metrics.failovers++;
                 breakerFailure(c.key, timeout ? 10000 : 3000);
                 providerStat(c.provider.name).fail++;
-                recordUsage(auth.id, c.provider.name, false, null, paid);
+                recordUsage(auth.id, c.provider.name, false, null, paid, task);
+                recordError(c.provider.name, timeout ? 'timeout' : 'network');
                 errors.push(c.provider.name + ': ' + (timeout ? 'upstream timeout' : e.message));
                 if (!timeout && attempt < CFG.retries) { metrics.retries++; await sleep(150 + jitter(300)); continue; }
                 break;
@@ -1592,7 +1737,8 @@ const server = http.createServer(async (req, res) => {
                   }
                   metrics.failovers++;
                   providerStat(c.provider.name).fail++;
-                  recordUsage(auth.id, c.provider.name, false, null, paid);
+                  recordUsage(auth.id, c.provider.name, false, null, paid, task);
+                  recordError(c.provider.name, status);
                   errors.push(`${c.provider.name} HTTP ${status}: ${detail.slice(0, 160)}`);
                   addLog({ kind: 'fail', provider: c.provider.name, model: c.model, status, rid, ownerId: auth.id, task });
                   if (retryable && status >= 500 && attempt < CFG.retries) { metrics.retries++; await sleep(200 + jitter(400)); continue; }
@@ -1659,8 +1805,9 @@ const server = http.createServer(async (req, res) => {
                   const estimated = { prompt_tokens: Math.ceil(inputChars / 4), completion_tokens: Math.ceil(streamChars / 4) };
                   c.key.requests.tokenMin += estimated.prompt_tokens + estimated.completion_tokens;
                   c.key.requests.tokenDay += estimated.prompt_tokens + estimated.completion_tokens;
-                  recordUsage(auth.id, c.provider.name, true, estimated, paid);
+                  recordUsage(auth.id, c.provider.name, true, estimated, paid, task);
                   accessLog({ rid, ownerId: auth.id, status: 200, provider: c.provider.name, model: c.model, stream: true, interrupted: !!interrupted, tokensIn: estimated.prompt_tokens, tokensOut: estimated.completion_tokens, estimated: true, ms: Date.now() - t0 });
+                  span(interrupted ? 502 : 200, c.provider.name, estimated.prompt_tokens, estimated.completion_tokens);
                   metrics.ok++; adapt(true);
                   return;
                 }
@@ -1678,16 +1825,31 @@ const server = http.createServer(async (req, res) => {
                 }
                 const tin = Math.max(0, Number(result.usage && result.usage.prompt_tokens) || 0);
                 const tout = Math.max(0, Number(result.usage && result.usage.completion_tokens) || 0);
+                // Guardrails inspect what the agent is about to receive.
+                const msg = result.choices && result.choices[0] && result.choices[0].message;
+                const fw = guardrails.inspectToolCalls(msg, RUNTIME.security.toolFirewall);
+                const og = guardrails.inspectOutput(msg && msg.content, RUNTIME.security.outputGuardrails);
+                if (fw.blocked.length || !og.ok) {
+                  const reason = fw.blocked.length
+                    ? 'tool call blocked: ' + fw.blocked.map((x) => x.name + ' (' + x.reason + ')').join(', ')
+                    : og.reason;
+                  addAlert('guardrail', reason, auth.id);
+                  DLQ.write({ ownerId: auth.id, model: requested, task, status: 422, error: reason, body: { model: requested, messages: payload.messages } });
+                  metrics.failed++;
+                  return json(res, 422, { error: { message: reason, type: 'guardrail_blocked', toolCalls: fw.blocked } });
+                }
+                if (fw.flagged.length) res.setHeader('x-logic-tool-warning', fw.flagged.map((x) => x.name).join(','));
                 c.key.requests.tokenMin += tin + tout;
                 c.key.requests.tokenDay += tin + tout;
                 if (!result.usage) result.usage = {};
                 result.usage.provider = c.provider.name;
                 cacheSet(ckey, result, { model: c.model, provider: c.provider.name, tokensIn: tin, tokensOut: tout, namespace, force: !!idemKey });
-                recordUsage(auth.id, c.provider.name, true, result.usage, paid);
+                recordUsage(auth.id, c.provider.name, true, result.usage, paid, task);
                 accessLog({ rid, ownerId: auth.id, status: 200, provider: c.provider.name, model: c.model, ms: Date.now() - t0, tokensIn: tin, tokensOut: tout });
                 if (shared) shared.resolve(result);
                 res.setHeader('X-Logic-Cache', 'MISS');
                 res.setHeader('X-Logic-Provider', c.provider.name);
+                span(200, c.provider.name, tin, tout);
                 metrics.ok++; adapt(true);
                 return json(res, 200, result);
               } finally {
@@ -1708,6 +1870,7 @@ const server = http.createServer(async (req, res) => {
           }
           if (shared) shared.resolve(null);
           metrics.failed++; adapt(false);
+          span(502, 'none', 0, 0);
           DLQ.write({
             ownerId: auth.id, model: requested, task, status: 502,
             error: errors.join('; ').slice(0, 500), attempts: errors.length,
@@ -1801,6 +1964,7 @@ async function boot() {
   // Re-apply declarative config after a restored state so routing settings
   // from router.config.json win over a stale dataset.
   applyRuntimeConfig(runtimeCfg.load(CONFIG_FILE));
+  syncPricing(RUNTIME.pricing);
   runtimeCfg.watch(CONFIG_FILE, (loaded) => {
     applyRuntimeConfig(loaded);
     slog('config-reloaded', CONFIG_FILE + (loaded.errors.length ? ' errors: ' + loaded.errors.join('; ') : ''));

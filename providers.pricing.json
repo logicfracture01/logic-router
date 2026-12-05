@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "updated": "2026-12-05",
+  "unit": "USD per 1M tokens (approximate list price, estimate only)",
+  "providers": {
+    "groq": { "in": 0.5, "out": 0.8 },
+    "gemini": { "in": 0.3, "out": 1.2 },
+    "openrouter": { "in": 0.4, "out": 1.5 },
+    "tokenharbor": { "in": 0.3, "out": 1.2 },
+    "opentyphoon": { "in": 0.2, "out": 0.6 },
+    "requesty": { "in": 0.3, "out": 1.0 },
+    "meganova": { "in": 0.3, "out": 1.0 },
+    "kilo": { "in": 0.3, "out": 1.0 },
+    "freeinference": { "in": 0.3, "out": 1.0 },
+    "radeon": { "in": 0.3, "out": 1.0 },
+    "nextrouter": { "in": 0.3, "out": 1.0 },
+    "custom": { "in": 0, "out": 0 }
+  }
+}

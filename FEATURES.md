@@ -73,13 +73,13 @@ Tracking the 100-feature brief. Legend:
 |---|---|---|
 | 41 | RPM / TPM limiter | existing |
 | 42 | Daily & monthly spend caps | partial (daily cap: downgrade at 90%, block at 100%) |
-| 43 | Real-time cost ledger | partial (daily paid cost + `/api/billing`) |
-| 44 | Cost-per-task attribution | later |
+| 43 | Real-time cost ledger | done (daily paid cost + `/api/billing`) |
+| 44 | Cost-per-task attribution | done (`tasks` in usage buckets) |
 | 45 | Loop / runaway-agent detector | done |
-| 46 | Priority queue & lanes | later |
+| 46 | Priority queue & lanes | done (`x-logic-priority: interactive`) |
 | 47 | Free-tier quota maximizer | existing (free pool preferred, paid only on request) |
-| 48 | Pricing table auto-sync | later |
-| 49 | Spend alert webhooks | later |
+| 48 | Pricing table auto-sync | done (`providers.pricing.json`, optional URL sync) |
+| 49 | Spend alert webhooks | done (50/80/90/100% thresholds) |
 | 50 | Offline / free-only lock | done |
 
 ## 6. Security, privacy & guardrails
@@ -88,12 +88,12 @@ Tracking the 100-feature brief. Legend:
 |---|---|---|
 | 51 | PII & secret redaction | done (opt-in via `privacy.redact`) |
 | 52 | Data-residency / local-only tags | done (`privacy: local-only`) |
-| 53 | Prompt-injection sanitizer | later |
-| 54 | Tool-call firewall | later |
+| 53 | Prompt-injection sanitizer | partial (flags suspicious tool output; no rewrite) |
+| 54 | Tool-call firewall | done (flag or block, non-streaming) |
 | 55 | Virtual client API keys | existing (teammates + tokens, scoped by owner) |
 | 56 | Encrypted secret store | later (state file is mode 0600) |
 | 57 | Audit log with redaction | existing (`ACCESS_LOG` metadata only) |
-| 58 | Output guardrails | later |
+| 58 | Output guardrails | done (regex, length, required JSON) |
 | 59 | CORS & localhost hardening | existing |
 | 60 | TLS / mTLS local proxy | later |
 
@@ -110,21 +110,21 @@ Tracking the 100-feature brief. Legend:
 | 67 | Parallel batch runner | done (`logic-router batch`) |
 | 68 | Subagent spawn proxy | later |
 | 69 | MCP stdio-to-HTTP/SSE bridge | later |
-| 70 | Prompt template registry | later |
+| 70 | Prompt template registry | done (`/api/prompts`, `template: "@name"`) |
 
 ## 8. Observability, tracing & benchmarking
 
 | # | Feature | Status |
 |---|---|---|
 | 71 | Live TUI dashboard | later (web status page exists) |
-| 72 | OpenTelemetry export | later |
+| 72 | OpenTelemetry export | done (OTLP/HTTP JSON spans) |
 | 73 | Structured JSONL request logs | existing (`ACCESS_LOG`) |
-| 74 | Provider bench scoreboard | later |
+| 74 | Provider bench scoreboard | done (`logic-router bench`) |
 | 75 | Replay / shadow testing | later |
 | 76 | Diff viewer for model upgrades | later |
 | 77 | Health-check daemon | existing (supervisor + breaker maintenance) |
 | 78 | Prometheus `/metrics` | done |
-| 79 | Error-rate breakdown | partial (per-provider counters in Prometheus) |
+| 79 | Error-rate breakdown | done (`/api/errors`, 7-day per provider/status) |
 | 80 | Exportable HTML/CSV report | done (`logic-router report`) |
 
 ## 9. Low-RAM, mobile & CLI ergonomics
@@ -153,7 +153,7 @@ Tracking the 100-feature brief. Legend:
 | 95 | Chaos & failover test suite | done (`test/router.test.js`, 22 tests) |
 | 96 | JSON Schema for `router.config.json` | done (`router.config.schema.json`) |
 | 97 | SDK client wrappers | done (`sdk/`, JS + TypeScript types) |
-| 98 | Evaluation harness | later |
+| 98 | Evaluation harness | done (`logic-router eval suite.json`) |
 | 99 | Community preset packs | done (`presets/`, 4 packs) |
 | 100 | Web status page | done (`/status`) |
 

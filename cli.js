@@ -251,12 +251,85 @@ async function cmdStatus() {
 
 // ----------------------------------------------------------- completions ----
 function cmdCompletions(shell) {
-  const cmds = 'serve start stop status ask explain batch init doctor report completions mcp config';
+  const cmds = 'serve start stop status ask explain batch init doctor report eval bench completions mcp config';
   if (shell === 'bash') console.log(`_logic_router() { local cur="\${COMP_WORDS[COMP_CWORD]}"; COMPREPLY=( $(compgen -W "${cmds}" -- "$cur") ); }\ncomplete -F _logic_router logic-router`);
   else if (shell === 'zsh') console.log(`#compdef logic-router\n_logic_router() { local -a cmds; cmds=(${cmds}); _describe 'command' cmds; }\ncompdef _logic_router logic-router`);
   else if (shell === 'fish') cmds.split(' ').forEach((c) => console.log(`complete -c logic-router -n '__fish_use_subcommand' -a '${c}'`));
   else if (shell === 'powershell') console.log(`Register-ArgumentCompleter -Native -CommandName logic-router -ScriptBlock { param($wordToComplete) '${cmds.split(' ').join("','")}' | Where-Object { $_ -like "$wordToComplete*" } }`);
   else { console.error('usage: logic-router completions bash|zsh|fish|powershell'); process.exit(2); }
+}
+
+// ------------------------------------------------------------------ eval ----
+async function cmdEval(args) {
+  const file = args[0];
+  if (!file) { console.error('usage: logic-router eval suite.json'); process.exit(2); }
+  const suite = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const cases = Array.isArray(suite) ? suite : suite.cases || [];
+  let pass = 0, fail = 0;
+  for (const [i, c] of cases.entries()) {
+    const name = c.name || 'case ' + i;
+    const messages = c.messages || [{ role: 'user', content: String(c.prompt || '') }];
+    const started = Date.now();
+    try {
+      const { data } = await call('/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: c.model || 'auto', messages, ...(c.response_format ? { response_format: c.response_format } : {}) }) });
+      const text = data.choices && data.choices[0] && data.choices[0].message ? String(data.choices[0].message.content || '') : '';
+      const exp = c.expect || {};
+      const problems = [];
+      if (exp.json) { try { JSON.parse(text); } catch { problems.push('not valid JSON'); } }
+      if (exp.regex && !new RegExp(exp.regex).test(text)) problems.push('regex /' + exp.regex + '/ did not match');
+      if (exp.contains && !text.includes(exp.contains)) problems.push('missing "' + exp.contains + '"');
+      if (exp.notContains && text.includes(exp.notContains)) problems.push('contains forbidden "' + exp.notContains + '"');
+      if (exp.equals != null && text.trim() !== String(exp.equals).trim()) problems.push('not equal to expected text');
+      if (exp.maxChars && text.length > exp.maxChars) problems.push('over ' + exp.maxChars + ' chars');
+      if (problems.length) { fail++; console.log(`✖ ${name}: ${problems.join('; ')}`); }
+      else { pass++; console.log(`✓ ${name} (${Date.now() - started}ms)`); }
+    } catch (e) { fail++; console.log(`✖ ${name}: ${errMsg(e)}`); }
+  }
+  console.log(`\n${pass} passed, ${fail} failed of ${cases.length}`);
+  if (fail) process.exitCode = 1;
+}
+
+// ------------------------------------------------------------------ bench ---
+async function cmdBench(args) {
+  const models = args[0] ? args[0].split(',') : ['auto'];
+  const prompts = ['Reply with exactly: OK', 'Write a haiku about routers.', 'Return {"ok":true} as JSON.'];
+  const rows = [];
+  for (const model of models) {
+    for (const prompt of prompts) {
+      const started = Date.now();
+      let ttft = 0, chars = 0, provider = '', ok = true;
+      try {
+        const key = token();
+        const res = await fetch(URL_BASE + '/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], stream: true }),
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        provider = res.headers.get('x-logic-router-provider') || '';
+        const reader = res.body.getReader(), dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!ttft) ttft = Date.now() - started;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+            try { const j = JSON.parse(payload); const d = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content; if (d) chars += d.length; } catch {}
+          }
+        }
+      } catch { ok = false; }
+      rows.push({ model, provider, ttft, ms: Date.now() - started, chars, ok });
+    }
+  }
+  rows.sort((a, b) => (a.ok === b.ok ? a.ttft - b.ttft : a.ok ? -1 : 1));
+  console.log('model'.padEnd(22) + 'provider'.padEnd(22) + 'ttft'.padStart(7) + 'total'.padStart(8) + 'chars'.padStart(7));
+  for (const r of rows) console.log(String(r.model).padEnd(22) + String(r.provider || (r.ok ? '?' : 'error')).padEnd(22) + String(r.ttft + 'ms').padStart(7) + String(r.ms + 'ms').padStart(8) + String(r.chars).padStart(7));
 }
 
 // ------------------------------------------------------------------ main ----
@@ -274,6 +347,8 @@ async function main() {
       case 'init': await cmdInit(); return;
       case 'doctor': await cmdDoctor(); return;
       case 'report': await cmdReport(args); return;
+      case 'eval': await cmdEval(args); return;
+      case 'bench': await cmdBench(args); return;
       case 'completions': cmdCompletions(args[0]); return;
       case 'mcp': require('./mcp-server.js').run(); return;
       case 'config': { const { data } = await call('/api/config/file'); console.log(JSON.stringify(data, null, 2)); return; }
@@ -282,7 +357,7 @@ async function main() {
       case '--help':
       case 'help':
         console.log('logic-router CLI — zero dependencies\n');
-        console.log(`usage: logic-router <command>\n\n  serve | start | stop | status      run or manage the router\n  ask "prompt"                      ask through the router (stdin supported)\n  explain "prompt"                  show the routing decision without spending tokens\n  batch prompts.jsonl               run a JSONL prompt file with concurrency + resume\n  init                              write a starter router.config.json\n  doctor                            check config, auth, DNS and permissions\n  report [--csv]                    usage/spend report (HTML or CSV)\n  config                            print the effective runtime config\n  completions <shell>               bash | zsh | fish | powershell\n  mcp                               MCP stdio server (route_completion, ...)\n\nenv: LOGIC_ROUTER_URL (default ${URL_BASE}), LOGIC_ROUTER_KEY, LOGIC_ROUTER_MODEL`);
+        console.log(`usage: logic-router <command>\n\n  serve | start | stop | status      run or manage the router\n  ask "prompt"                      ask through the router (stdin supported)\n  explain "prompt"                  show the routing decision without spending tokens\n  batch prompts.jsonl               run a JSONL prompt file with concurrency + resume\n  init                              write a starter router.config.json\n  doctor                            check config, auth, DNS and permissions\n  report [--csv]                    usage/spend report (HTML or CSV)\n  eval suite.json                   run assertion cases (json, regex, contains, maxChars)\n  bench [models]                    TTFT/throughput scoreboard across models\n  config                            print the effective runtime config\n  completions <shell>               bash | zsh | fish | powershell\n  mcp                               MCP stdio server (route_completion, ...)\n\nenv: LOGIC_ROUTER_URL (default ${URL_BASE}), LOGIC_ROUTER_KEY, LOGIC_ROUTER_MODEL`);
         return;
       default:
         console.error(`unknown command: ${cmd}\nrun: logic-router --help`);

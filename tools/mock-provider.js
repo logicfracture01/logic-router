@@ -62,8 +62,13 @@ function createMockServer(opts = {}) {
           const content = mode === 'badjson'
             ? 'this is definitely not json'
             : JSON.stringify({ ok: true, reply: 'mock reply for ' + (body.model || 'unknown') });
+          const message = { role: 'assistant', content };
+          if (m.cfg.toolCall) {
+            message.content = null;
+            message.tool_calls = [{ id: 'call_1', type: 'function', function: { name: m.cfg.toolCall.name, arguments: m.cfg.toolCall.arguments } }];
+          }
           res.writeHead(200, { 'content-type': 'application/json' });
-          return res.end(JSON.stringify({ id: 'mock', object: 'chat.completion', model: body.model, choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 4, total_tokens: 9 } }));
+          return res.end(JSON.stringify({ id: 'mock', object: 'chat.completion', model: body.model, choices: [{ index: 0, message, finish_reason: m.cfg.toolCall ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 4, total_tokens: 9 } }));
         };
         if (mode === 'slow') return setTimeout(reply, m.cfg.slowMs);
         return reply();

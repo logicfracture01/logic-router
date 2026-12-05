@@ -74,7 +74,8 @@
         "freeOnly": { "type": "boolean", "description": "Block every paid route." },
         "offline": { "type": "boolean", "description": "Only route to privacy.localOnlyProviders." },
         "dailySpendCap": { "type": "number", "minimum": 0, "description": "USD. 0 disables. Downgrades at 90%, blocks at 100%." },
-        "loopGuard": { "type": "boolean", "description": "Reject runaway agent loops." }
+        "loopGuard": { "type": "boolean", "description": "Reject runaway agent loops." },
+        "spendWebhook": { "type": "string", "description": "POST spend alerts (50/80/90/100% of the cap) to this URL." }
       }
     },
     "privacy": {
@@ -105,6 +106,52 @@
       "properties": {
         "maxTokens": { "type": "integer", "minimum": 0, "maximum": 2000000, "description": "Trim input above this estimate. 0 disables." },
         "keepRecent": { "type": "integer", "minimum": 1, "maximum": 50 }
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "toolFirewall": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "mode": { "enum": ["flag", "block"] },
+            "patterns": { "type": "array", "items": { "type": "string" }, "maxItems": 50, "description": "Substring matches against tool name + arguments, e.g. \"rm -rf\"." }
+          }
+        },
+        "outputGuardrails": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "patterns": { "type": "array", "items": { "type": "string" }, "maxItems": 50, "description": "Regular expressions the output must not match." },
+            "maxChars": { "type": "integer", "minimum": 0 },
+            "requireJson": { "type": "boolean" }
+          }
+        },
+        "promptInjection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "enabled": { "type": "boolean", "description": "Flag suspicious tool output with x-logic-injection-warning." } }
+        }
+      }
+    },
+    "otel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": { "type": "string", "description": "OTLP/HTTP JSON traces endpoint, e.g. http://127.0.0.1:4318/v1/traces. Empty disables export." },
+        "serviceName": { "type": "string" }
+      }
+    },
+    "pricing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "description": "Local pricing registry (default providers.pricing.json)." },
+        "url": { "type": "string", "description": "Optional versioned registry to fetch at boot." }
       }
     }
   }
