@@ -281,6 +281,7 @@ function persistNow() {
 // ---------------------------------------------------------------------------
 let remoteLoaded = false, remoteTimer = null, remoteSaving = false, remoteDirty = false;
 let remoteBackoff = 5000, remoteLastHash = '';
+let remoteStateHadMasterKey = true;
 function hashState() {
   // Only durable configuration counts. Live counters (usage, request counts,
   // latency, inflight) change every second and must not create commits.
@@ -338,6 +339,7 @@ async function restoreRemoteState() {
     if (res.ok) {
       const saved = await res.json();
       if (saved && typeof saved === 'object' && Array.isArray(saved.keys)) {
+        remoteStateHadMasterKey = !!saved.masterKey;
         state = { ...freshState(), ...saved };
         normalizeState();
         remoteLastHash = hashState();
@@ -1340,6 +1342,13 @@ async function boot() {
   // A host-provided token always wins, including after a restored state.
   if (process.env.ADMIN_TOKEN) state.token = process.env.ADMIN_TOKEN;
 if (process.env.MASTER_API_KEY) state.masterKey = process.env.MASTER_API_KEY;
+  // Older datasets have no master key, so one was generated at boot. Write it
+  // once now instead of letting a later restart generate a different key.
+  if (!remoteStateHadMasterKey && !process.env.MASTER_API_KEY && HF_STATE_REPO && HF_TOKEN) {
+    remoteLastHash = '';
+    remoteDirty = true;
+    queueRemoteSave();
+  }
   await listen();
   console.log(`Logic Router ready → http://${HOST}:${PORT}`);
   console.log(`UI: ${PUBLIC_URL}/   Health: ${PUBLIC_URL}/health`);
