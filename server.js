@@ -201,7 +201,8 @@ const ALIASES = { auto: null, free: 'openrouter/free', fast: 'openai/gpt-oss-120
 // ---------------------------------------------------------------------------
 function freshState() {
   return {
-    token: process.env.ADMIN_TOKEN || crypto.randomBytes(18).toString('base64url'), users: [], keys: [], log: [], usage: freshUsage(),
+    token: process.env.ADMIN_TOKEN || crypto.randomBytes(18).toString('base64url'),
+    masterKey: crypto.randomBytes(24).toString('base64url'), users: [], keys: [], log: [], usage: freshUsage(),
     models: {}, routing: { strategy: 'auto', chain: [] }, backups: [], alerts: [],
   };
 }
@@ -212,6 +213,7 @@ function freshCounters() {
 }
 function freshBreaker() { return { state: 'closed', fails: 0, openUntil: 0, probes: 0 }; }
 function normalizeState() {
+  if (!state.masterKey) state.masterKey = crypto.randomBytes(24).toString('base64url');
   if (!Array.isArray(state.keys)) state.keys = [];
   if (!Array.isArray(state.users)) state.users = [];
   if (!Array.isArray(state.log)) state.log = [];
@@ -262,6 +264,7 @@ normalizeState();
 // A host-provided token (e.g. Hugging Face Space secret) always wins, so a
 // restart or a fresh container never locks the owner out.
 if (process.env.ADMIN_TOKEN) state.token = process.env.ADMIN_TOKEN;
+if (process.env.MASTER_API_KEY) state.masterKey = process.env.MASTER_API_KEY;
 
 let saveTimer = null;
 function persistNow() {
@@ -283,7 +286,9 @@ function hashState() {
   // latency, inflight) change every second and must not create commits.
   const durable = {
     token: state.token,
-    users: state.users.map((u) => ({ id: u.id, name: u.name, token: u.token, rpmLimit: u.rpmLimit, rpdLimit: u.rpdLimit, enabled: u.enabled, created: u.created })),
+    masterKey: state.masterKey,
+    adminPass: state.adminPass || null,
+    users: state.users.map((u) => ({ id: u.id, name: u.name, token: u.token, rpmLimit: u.rpmLimit, rpdLimit: u.rpdLimit, enabled: u.enabled, created: u.created, passSalt: u.passSalt || null, passHash: u.passHash || null })),
     keys: state.keys.map((k) => ({ id: k.id, ownerId: k.ownerId, tier: k.tier, provider: k.provider, key: k.key, label: k.label, baseUrl: k.baseUrl, models: k.models, enabled: k.enabled, backup: k.backup })),
     models: state.models,
     routing: state.routing,
@@ -680,9 +685,53 @@ function tokenOf(req) { return (req.headers.authorization || '').replace(/^Beare
 function authOf(req) {
   const t = tokenOf(req);
   if (!t) return null;
+  if (t.startsWith('sess.')) {
+    const p = verifySession(t);
+    if (!p) return null;
+    if (p.admin) return { admin: true, id: 'admin', user: null, session: true };
+    const u = state.users.find((x) => x.id === p.sub && x.enabled !== false);
+    return u ? { admin: false, id: u.id, user: u, session: true } : null;
+  }
   if (t === state.token) return { admin: true, id: 'admin', user: null };
+  if (t === state.masterKey) return { admin: true, id: 'admin', user: null, master: true };
   const u = state.users.find((x) => x.token === t && x.enabled !== false);
   return u ? { admin: false, id: u.id, user: u } : null;
+}
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(password), salt, 32).toString('hex');
+  return { salt, hash };
+}
+function verifyPassword(password, salt, hash) {
+  try {
+    const got = crypto.scryptSync(String(password), salt, 32);
+    const want = Buffer.from(String(hash), 'hex');
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  } catch { return false; }
+}
+function signSession(payload) {
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', state.token).update(body).digest('base64url');
+  return 'sess.' + body + '.' + sig;
+}
+function verifySession(token) {
+  const parts = String(token).split('.');
+  if (parts.length !== 3 || parts[0] !== 'sess') return null;
+  const body = parts[1], sig = parts[2];
+  const want = crypto.createHmac('sha256', state.token).update(body).digest('base64url');
+  try {
+    if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    return p && p.exp > Date.now() ? p : null;
+  } catch { return null; }
+}
+const loginAttempts = new Map();
+function loginLimited(ip) {
+  const now = Date.now();
+  const rec = loginAttempts.get(ip);
+  if (!rec || now > rec.reset) { loginAttempts.set(ip, { count: 1, reset: now + 300000 }); return false; }
+  rec.count++;
+  return rec.count > 10;
 }
 function quotaCheck(auth) {
   if (auth.admin) return null;
@@ -710,7 +759,7 @@ function keyView(k, admin) {
   };
 }
 function userView(u, includeToken) {
-  const out = { id: u.id, name: u.name, rpmLimit: u.rpmLimit, rpdLimit: u.rpdLimit, enabled: u.enabled !== false, created: u.created, usedMin: u.counters.min || 0, usedDay: u.counters.day || 0, keys: state.keys.filter((k) => k.ownerId === u.id).length };
+  const out = { id: u.id, name: u.name, rpmLimit: u.rpmLimit, rpdLimit: u.rpdLimit, enabled: u.enabled !== false, created: u.created, usedMin: u.counters.min || 0, usedDay: u.counters.day || 0, keys: state.keys.filter((k) => k.ownerId === u.id).length, password: !!u.passHash };
   if (includeToken) out.token = u.token;
   return out;
 }
@@ -762,6 +811,35 @@ const server = http.createServer(async (req, res) => {
       return res.end(LOGO);
     }
 
+    if (p === '/api/auth/login' && req.method === 'POST') {
+      const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+      if (loginLimited(ip)) return json(res, 429, { error: 'too many attempts, try again in a few minutes' });
+      let b; try { b = JSON.parse(await readBody(req, 4096)); } catch { return json(res, 400, { error: 'invalid JSON' }); }
+      const username = String(b.username || '').trim().slice(0, 80);
+      const password = String(b.password || '');
+      if (!username || !password) return json(res, 400, { error: 'username and password required' });
+      let identity = null;
+      if (username.toLowerCase() === 'admin') {
+        if (process.env.ADMIN_PASSWORD) {
+          const a = Buffer.from(password), c = Buffer.from(process.env.ADMIN_PASSWORD);
+          if (a.length === c.length && crypto.timingSafeEqual(a, c)) identity = { admin: true, id: 'admin', name: 'admin' };
+        } else if (state.adminPass && verifyPassword(password, state.adminPass.salt, state.adminPass.hash)) {
+          identity = { admin: true, id: 'admin', name: 'admin' };
+        }
+      } else {
+        const u = state.users.find((x) => x.name.toLowerCase() === username.toLowerCase() && x.enabled !== false);
+        if (u && u.passHash && verifyPassword(password, u.passSalt, u.passHash)) identity = { admin: false, id: u.id, name: u.name };
+      }
+      if (!identity) {
+        addLog({ kind: 'login-failed', name: username, ownerId: username });
+        return json(res, 401, { error: 'invalid username or password' });
+      }
+      loginAttempts.delete(ip);
+      const token = signSession({ sub: identity.id, admin: identity.admin, name: identity.name, exp: Date.now() + 12 * 3600 * 1000 });
+      addLog({ kind: 'login', name: identity.name, ownerId: identity.id });
+      return json(res, 200, { ok: true, token, identity: { id: identity.id, admin: identity.admin, name: identity.name } });
+    }
+
     if (p.startsWith('/api/')) {
       const auth = authOf(req);
       if (!auth) return json(res, 401, { error: 'unauthorized' });
@@ -770,6 +848,8 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, {
           endpoint: `${PUBLIC_URL}/v1`,
           identity: { id: auth.id, admin: auth.admin, name: auth.admin ? 'admin' : auth.user.name },
+          apiToken: auth.admin ? state.token : auth.user.token,
+          passwordLogin: auth.admin ? !!(process.env.ADMIN_PASSWORD || state.adminPass) : undefined,
           quota: auth.admin ? null : { rpmLimit: auth.user.rpmLimit, rpdLimit: auth.user.rpdLimit, usedMin: auth.user.counters.min, usedDay: auth.user.counters.day },
           keys: state.keys.filter(mine).map((k) => keyView(k, auth.admin)),
           users: auth.admin ? state.users.map((u) => userView(u, true)) : undefined,
@@ -782,6 +862,36 @@ const server = http.createServer(async (req, res) => {
           load: { inflight, queue: waiters.length, limit: effectiveLimit(), shed: metrics.shed, queueTimeouts: metrics.queueTimeouts },
           catalog: Object.fromEntries(Object.entries(PROVIDERS).map(([id, v]) => [id, { name: v.name, rpm: v.rpm || null, rpd: v.rpd || null, models: v.models, keyHint: v.keyHint }])),
         });
+      }
+      if (p === '/api/master-key' && req.method === 'GET') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        return json(res, 200, { key: state.masterKey, envLocked: !!process.env.MASTER_API_KEY });
+      }
+      if (p === '/api/master-key/rotate' && req.method === 'POST') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        if (process.env.MASTER_API_KEY) return json(res, 400, { error: 'master key is managed by the MASTER_API_KEY environment variable' });
+        state.masterKey = crypto.randomBytes(24).toString('base64url');
+        persistNow();
+        addLog({ kind: 'master-key-rotated', name: 'admin', id: 'admin' });
+        return json(res, 200, { ok: true, key: state.masterKey, envLocked: !!process.env.MASTER_API_KEY });
+      }
+      if (p === '/api/admin/password' && req.method === 'POST') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        if (process.env.ADMIN_PASSWORD) return json(res, 400, { error: 'password is managed by the ADMIN_PASSWORD environment variable' });
+        let b; try { b = JSON.parse(await readBody(req, 4096)); } catch { return json(res, 400, { error: 'invalid JSON' }); }
+        const pw = String(b.password || '');
+        if (pw.length < 8) return json(res, 400, { error: 'password must be at least 8 characters' });
+        state.adminPass = hashPassword(pw);
+        persistNow();
+        addLog({ kind: 'admin-password-set', name: 'admin', id: 'admin' });
+        return json(res, 200, { ok: true });
+      }
+      if (p === '/api/admin/password' && req.method === 'DELETE') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        state.adminPass = null;
+        persistNow();
+        addLog({ kind: 'admin-password-cleared', name: 'admin', id: 'admin' });
+        return json(res, 200, { ok: true });
       }
       if (p === '/api/metrics' && req.method === 'GET') {
         if (!auth.admin) return json(res, 403, { error: 'admin only' });
@@ -889,6 +999,11 @@ const server = http.createServer(async (req, res) => {
         if (state.users.length >= 200) return json(res, 400, { error: 'user limit reached' });
         const num = (v, f, min, max) => { const n = Number(v); return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.floor(n))) : f; };
         const u = { id: crypto.randomUUID().slice(0, 8), name, token: crypto.randomBytes(18).toString('base64url'), rpmLimit: num(b.rpmLimit, 60, 1, 10000), rpdLimit: num(b.rpdLimit, 2000, 1, 1000000), enabled: true, created: new Date().toISOString(), counters: freshUserCounters() };
+        const pw = String(b.password || '');
+        if (pw) {
+          if (pw.length < 8) return json(res, 400, { error: 'password must be at least 8 characters' });
+          const ph = hashPassword(pw.slice(0, 128)); u.passSalt = ph.salt; u.passHash = ph.hash;
+        }
         state.users.push(u); persistNow(); addLog({ kind: 'user-added', name: u.name, id: u.id });
         return json(res, 200, { ok: true, user: userView(u, true) });
       }
@@ -915,6 +1030,24 @@ const server = http.createServer(async (req, res) => {
           if (typeof b.enabled === 'boolean') u.enabled = b.enabled;
           if (b.name) u.name = String(b.name).trim().slice(0, 40) || u.name;
           persistNow(); return json(res, 200, { ok: true, user: userView(u, true) });
+        }
+      }
+      const upm = p.match(/^\/api\/users\/([a-z0-9-]+)\/password$/);
+      if (upm) {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        const u = state.users.find((x) => x.id === upm[1]);
+        if (!u) return json(res, 404, { error: 'not found' });
+        if (req.method === 'POST') {
+          let b; try { b = JSON.parse(await readBody(req, 4096)); } catch { return json(res, 400, { error: 'invalid JSON' }); }
+          const pw = String(b.password || '');
+          if (pw.length < 8) return json(res, 400, { error: 'password must be at least 8 characters' });
+          const ph = hashPassword(pw.slice(0, 128)); u.passSalt = ph.salt; u.passHash = ph.hash;
+          persistNow(); addLog({ kind: 'user-password-set', name: u.name, id: u.id });
+          return json(res, 200, { ok: true });
+        }
+        if (req.method === 'DELETE') {
+          u.passSalt = undefined; u.passHash = undefined; persistNow();
+          return json(res, 200, { ok: true });
         }
       }
       if (p === '/api/keys' && req.method === 'POST') {
@@ -1206,6 +1339,7 @@ async function boot() {
   normalizeState();
   // A host-provided token always wins, including after a restored state.
   if (process.env.ADMIN_TOKEN) state.token = process.env.ADMIN_TOKEN;
+if (process.env.MASTER_API_KEY) state.masterKey = process.env.MASTER_API_KEY;
   await listen();
   console.log(`Logic Router ready → http://${HOST}:${PORT}`);
   console.log(`UI: ${PUBLIC_URL}/   Health: ${PUBLIC_URL}/health`);
