@@ -15,7 +15,11 @@ jobs:
         run: |
           node --check server.js
           node --check supervisor.js
-          for f in tools/*.js; do node --check "$f"; done
+          node --check cli.js
+          node --check mcp-server.js
+          for f in tools/*.js lib/*.js sdk/*.js test/*.js; do node --check "$f"; done
+      - name: Integration tests
+        run: npm test
       - name: Capacity
         run: node tools/capacity.js 256000 700 10
       - name: Start router
