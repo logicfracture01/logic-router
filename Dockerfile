@@ -1,7 +1,7 @@
 FROM node:22-alpine
 
 WORKDIR /app
-COPY package.json server.js ./
+COPY package.json server.js providers.pricing.json ./
 COPY lib ./lib
 COPY public ./public
 
