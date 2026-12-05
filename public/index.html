@@ -1,268 +1,814 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html>
+<html lang="en" class="dark">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
-<meta name="apple-mobile-web-app-capable" content="yes">
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#09090B" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
 <title>Logic Router</title>
-<link rel="manifest" href="/manifest.webmanifest">
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<script>
+tailwind.config = { darkMode: 'class', theme: { extend: { fontFamily: { sans: ['Inter','-apple-system','BlinkMacSystemFont','sans-serif'], mono: ['JetBrains Mono','monospace'] } } } };
+</script>
 <style>
-:root{--bg:#f6f7f9;--surface:#fff;--border:#e2e6ec;--text:#111827;--muted:#6b7280;--accent:#2563eb;--accent-soft:#eff6ff;--ok:#059669;--warn:#b45309;--err:#dc2626}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;padding:0}
-body{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;min-height:100vh;padding-bottom:calc(72px + env(safe-area-inset-bottom))}
-.app{max-width:600px;margin:0 auto;padding:20px 16px 0}
-header{display:flex;align-items:center;gap:10px;margin-bottom:20px}
-.mark{width:30px;height:30px;border:1px solid var(--border);border-radius:6px;background:var(--surface);display:grid;place-items:center;font-size:11px;font-weight:700}
-h1{font-size:16px;font-weight:600;margin:0;letter-spacing:-.2px}
-.sub{color:var(--muted);font-size:12px;margin-top:1px}
-.badge{margin-left:auto;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:3px 7px;background:var(--surface)}
-section{display:none}section.active{display:block}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:12px}
-.field{margin-bottom:14px}.field:last-child{margin-bottom:0}
-.label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:6px}
-.value{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:6px;padding:9px 11px;background:#fafbfc}
-.value code{flex:1;min-width:0;font:12px ui-monospace,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--border);border-radius:10px;background:var(--surface);overflow:hidden;margin-bottom:12px}
-.stat{padding:14px 10px;text-align:center;border-right:1px solid var(--border)}.stat:last-child{border-right:0}
-.stat b{display:block;font-size:20px;font-weight:600}.stat span{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
-h2{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:20px 2px 8px}
-button{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:9px 13px;min-height:40px;cursor:pointer}
-button:hover{border-color:#b9c2cf}button:active{background:#f3f4f6}button:disabled{opacity:.45;cursor:not-allowed}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.danger{color:var(--err)}
-button.text{border:0;background:none;min-height:32px;padding:5px 8px;color:var(--muted)}button.text:hover{background:#f3f4f6;color:var(--text)}
-button.wide{width:100%}
-input,select{font:inherit;color:var(--text);background:#fff;border:1px solid var(--border);border-radius:6px;padding:10px 11px;width:100%;outline:none;min-height:42px}
-input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
-.hint{font-size:11px;color:var(--muted);margin-top:7px}.err{color:var(--err);font-size:12px;margin-top:7px;min-height:16px}
-.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:10px;scrollbar-width:none}
-.chip{flex:none;min-height:34px;padding:6px 11px;font-size:12px;border-radius:99px;white-space:nowrap}
-.chip.sel{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
-.keycard{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:13px;margin-bottom:9px}
-.keyhead{display:flex;align-items:center;gap:8px}.keyhead b{font-size:13px;font-weight:600}.spacer{flex:1}
-.pill{font-size:10px;padding:2px 7px;border-radius:4px;border:1px solid var(--border);color:var(--muted)}
-.pill.on{color:var(--ok);border-color:#a7dfc9}.pill.off{color:var(--err);border-color:#f3b8bd}.pill.cool{color:var(--warn);border-color:#e9cf9c}
-.small{font-size:11px;color:var(--muted)}
-.bar{height:4px;background:#eef0f3;border-radius:2px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--ok)}
-.bar.w i{background:var(--warn)}.barline{height:4px;background:#eef0f3;border-radius:2px;overflow:hidden;margin-top:5px}.barline i{display:block;height:100%;background:var(--accent)}
-.actions{display:flex;gap:4px;margin-top:10px;flex-wrap:wrap}.empty{text-align:center;padding:28px 12px;color:var(--muted);border:1px dashed var(--border);border-radius:8px}
-.chatbox{display:flex;flex-direction:column;gap:9px;min-height:220px;max-height:45vh;overflow:auto;padding-right:2px}
-.msg{max-width:88%;padding:9px 12px;border:1px solid var(--border);border-radius:8px;font-size:13px;white-space:pre-wrap;word-break:break-word;background:var(--surface)}
-.msg.user{align-self:flex-end;background:var(--accent-soft);border-color:#cfe0ff}.msg.bot{align-self:flex-start;background:#fafbfc}
-.msg.meta{align-self:center;border:0;background:none;color:var(--muted);font-size:11px;padding:2px}
-.composer{display:flex;gap:8px;margin-top:12px}.composer input{flex:1}
-.log{display:flex;align-items:center;gap:9px;font-size:12px;padding:8px 2px;border-bottom:1px solid var(--border)}.log:last-child{border-bottom:0}
-.tag{font-size:10px;padding:2px 6px;border-radius:4px;background:#e8f6f0;color:var(--ok)}.tag.fail{background:#fdecef;color:var(--err)}
-.log time{margin-left:auto;color:var(--muted);font-size:11px}
-table{width:100%;border-collapse:collapse;font-size:12px}th,td{text-align:left;padding:7px 4px;border-bottom:1px solid var(--border)}
-th{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.05em;font-weight:600}td.num,th.num{text-align:right}
-nav{position:fixed;bottom:0;left:0;right:0;background:rgba(255,255,255,.96);border-top:1px solid var(--border);display:flex;justify-content:space-around;padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:10}
-nav button{border:0;background:none;box-shadow:none;color:var(--muted);font-size:10px;min-width:52px;min-height:46px;padding:6px 2px;border-radius:6px}
-nav button.on{color:var(--accent);background:var(--accent-soft)}
-#toast{position:fixed;left:50%;bottom:88px;transform:translate(-50%,8px);background:var(--text);color:#fff;padding:9px 15px;border-radius:6px;font-size:12px;opacity:0;pointer-events:none;transition:.18s;z-index:30;max-width:88%;text-align:center}
-#toast.show{opacity:1;transform:translate(-50%,0)}#toast.bad{background:var(--err)}
-#login{position:fixed;inset:0;background:var(--bg);z-index:40;display:grid;place-items:center;padding:20px}
-#login .card{width:100%;max-width:400px;margin:0}
+:root{--bg:#09090B;--surface:#0F0F12;--surface-2:#151519;--border:rgba(255,255,255,.08);--border-strong:rgba(255,255,255,.14)}
+html,body{background:var(--bg);color:#FAFAFA;font-family:'Inter',-apple-system,sans-serif;font-feature-settings:"cv02","cv03","cv04","cv11"}
+.mono{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums}
+.hairline{border-color:var(--border)}
+.panel{background:var(--surface);border:1px solid var(--border);box-shadow:inset 0 1px 0 rgba(255,255,255,.03)}
+.kbd{font-family:'JetBrains Mono',monospace;font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);color:#A1A1AA}
+.nav-btn{color:#A1A1AA;border:0;background:none;text-align:left}
+.nav-btn:hover{background:rgba(255,255,255,.04);color:#FAFAFA}
+.nav-btn.active{background:rgba(255,255,255,.08);color:#FAFAFA}
+.mnav-btn{color:#71717A;border:0;background:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:10px;min-height:52px;border-radius:10px}
+.mnav-btn.active{color:#FAFAFA;background:rgba(255,255,255,.07)}
+.range-btn{border:0;background:none;cursor:pointer}
+.range-btn.active{background:#27272A;color:#fff}
+.seg-btn{border:0;background:none;cursor:pointer}
+.seg-btn.active{background:#27272A;color:#fff}
+.strat-btn{border:1px solid rgba(255,255,255,.07);background:#09090B;color:#A1A1AA;cursor:pointer}
+.strat-btn:hover{border-color:rgba(255,255,255,.15)}
+.strat-btn.active{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.3);color:#fff}
+.tab-panel{animation:fadeIn .18s ease}
+@keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+::-webkit-scrollbar{width:5px;height:5px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:3px}
+input,select,textarea{color-scheme:dark}
+.chat-scroll{max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:8px}
+pre{white-space:pre-wrap}
 </style>
 </head>
-<body>
+<body class="min-h-screen flex bg-[#09090B] text-zinc-100 antialiased selection:bg-white selection:text-black">
 
-<div id="login">
-  <div class="card">
-    <h1>Logic Router</h1>
-    <div class="sub" style="margin-bottom:18px">Shared free-tier pool · private keys</div>
-    <label class="label">Username</label>
-    <input id="loginUser" type="text" placeholder="admin or teammate name" autocomplete="username">
-    <label class="label" style="margin-top:10px">Password</label>
-    <input id="loginPass" type="password" placeholder="Your password" autocomplete="current-password" onkeydown="if(event.key==='Enter')loginPassword()">
-    <div class="err" id="loginErr"></div>
-    <button class="primary wide" onclick="loginPassword()">Sign in</button>
-    <div class="hint" style="margin-top:14px">or connect with an API token</div>
-    <label class="label">API token</label>
-    <input id="loginToken" type="password" placeholder="Paste the token given by the admin" autocomplete="off" onkeydown="if(event.key==='Enter')login()">
-    <button class="wide" style="margin-top:8px" onclick="login()">Connect with token</button>
-    <div class="hint">Admins: set ADMIN_PASSWORD, or sign in with the admin token. Teammates get a token and optional password from the Admin tab.</div>
+<!-- Login -->
+<div id="login" class="fixed inset-0 z-[100] bg-[#09090B] flex items-center justify-center p-4">
+  <div class="panel rounded-2xl w-full max-w-sm p-6 space-y-5">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-white text-black flex items-center justify-center"><i data-lucide="git-branch" class="w-5 h-5"></i></div>
+      <div><div class="text-sm font-semibold tracking-tight">logic-router</div><div class="text-[11px] text-zinc-500">Local LLM gateway</div></div>
+      <span class="ml-auto mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">LIVE</span>
+    </div>
+    <div class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#09090B] border hairline text-xs">
+      <button id="loginModePassword" class="seg-btn active px-2 py-1.5 rounded-md" onclick="setLoginMode('password')">Password</button>
+      <button id="loginModeToken" class="seg-btn px-2 py-1.5 rounded-md" onclick="setLoginMode('token')">API token</button>
+    </div>
+    <div id="loginPasswordForm" class="space-y-3">
+      <div><label class="block text-[11px] text-zinc-500 mb-1">Username</label><input id="loginUser" autocomplete="username" placeholder="admin or teammate name" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-zinc-500" /></div>
+      <div><label class="block text-[11px] text-zinc-500 mb-1">Password</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="Your password" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-zinc-500" onkeydown="if(event.key==='Enter')loginPassword()" /></div>
+      <div id="loginPassErr" class="text-[11px] text-red-400 min-h-[14px]"></div>
+      <button class="w-full px-3 py-2 rounded-lg bg-white hover:bg-zinc-200 text-black text-sm font-medium transition-colors" onclick="loginPassword()">Sign in</button>
+    </div>
+    <div id="loginTokenForm" class="hidden space-y-3">
+      <div><label class="block text-[11px] text-zinc-500 mb-1">API token</label><input id="loginToken" type="password" autocomplete="off" placeholder="Paste a token" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-zinc-500" onkeydown="if(event.key==='Enter')loginToken()" /></div>
+      <div id="loginTokErr" class="text-[11px] text-red-400 min-h-[14px]"></div>
+      <button class="w-full px-3 py-2 rounded-lg bg-white hover:bg-zinc-200 text-black text-sm font-medium transition-colors" onclick="loginToken()">Connect with token</button>
+    </div>
+    <p class="text-[11px] text-zinc-500 leading-relaxed">Admins use <b class="text-zinc-300">admin</b> + their password, or the admin token. Teammates use their name or personal token.</p>
   </div>
 </div>
 
-<div class="app">
-<header>
-  <div class="mark">LR</div>
-  <div><h1>Logic Router</h1><div class="sub" id="identity">not connected</div></div>
-  <div class="badge" id="role">—</div>
-</header>
-
-<section id="tab-home" class="active">
-  <div class="card">
-    <div class="field"><span class="label">Endpoint</span><div class="value"><code id="endpoint">http://127.0.0.1:20129/v1</code><button class="text" onclick="cp('endpoint')">Copy</button></div></div>
-    <div class="field"><span class="label">Your API key</span><div class="value"><code id="token">…</code><button class="text" onclick="cp('token')">Copy</button></div></div>
-    <div class="hint">Models: <b>auto</b> (smart free pool) and <b>paid</b> (owner-paid route, usage logged).</div>
-  </div>
-  <div class="stats">
-    <div class="stat"><b id="s-keys">0</b><span>Your keys</span></div>
-    <div class="stat"><b id="s-req">0</b><span>Req today</span></div>
-    <div class="stat"><b id="s-quota">-</b><span>RPM limit</span></div>
-  </div>
-  <div class="card" id="quotaCard"><div class="small">Connecting…</div></div>
-  <h2>Quick start</h2>
-  <div class="card">
-    <div class="small" style="margin-bottom:12px">Add your free API keys in <b>Keys</b>. Everyone's keys form one hidden pool; your requests are routed to a working model and capped by your quota.</div>
-    <button class="primary wide" onclick="go('keys')">Add a key</button>
-  </div>
-</section>
-
-<section id="tab-keys">
-  <h2>Add provider key</h2>
-  <div class="card">
-    <div class="chips" id="chips"></div>
-    <div class="row" id="adminKeyOpts" style="display:none;gap:8px;margin-bottom:10px">
-      <select id="keyOwner"><option value="admin">Owner (admin)</option></select>
-      <select id="keyTier"><option value="free">Free pool</option><option value="paid">Paid route</option></select>
+<!-- Sidebar -->
+<aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-60 bg-[#0B0B0E] border-r hairline flex flex-col justify-between transform -translate-x-full lg:translate-x-0 lg:static transition-transform duration-200 shrink-0">
+  <div class="flex flex-col flex-1 overflow-y-auto">
+    <div class="h-12 px-4 flex items-center justify-between border-b hairline shrink-0">
+      <div class="flex items-center gap-2.5">
+        <div class="w-6 h-6 rounded-md bg-white text-black flex items-center justify-center"><i data-lucide="git-branch" class="w-3.5 h-3.5"></i></div>
+        <span class="font-semibold text-sm tracking-tight text-white">logic-router</span>
+      </div>
+      <span id="sideStatus" class="mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">LIVE</span>
     </div>
-    <input id="key" type="password" placeholder="API key" autocomplete="off" spellcheck="false">
-    <div class="hint" id="hint"></div>
-    <div class="err" id="addErr"></div>
-    <button class="primary wide" id="addBtn" onclick="addKey()">Add key</button>
-    <div class="hint">Keys are never returned by the API. Others only see a masked label.</div>
-  </div>
-  <h2>Your keys <span id="keyCount" class="pill">0</span></h2>
-  <div id="keys"></div>
-</section>
-
-<section id="tab-chat">
-  <div class="card">
-    <div class="row" style="display:flex;gap:8px;align-items:center"><select id="model" style="flex:1"><option value="auto">auto — smart free pool</option><option value="paid">paid — owner route</option></select><button class="text" onclick="clearChat()">Clear</button></div>
-    <div class="hint" id="taskHint">Routing task is detected locally from your message.</div>
-    <div class="chatbox" id="chat"><div class="msg meta">Ask anything. Your keys stay private.</div></div>
-  </div>
-  <div class="composer"><input id="prompt" placeholder="Message" onkeydown="if(event.key==='Enter')sendChat()"><button class="primary" id="sendBtn" onclick="sendChat()">Send</button></div>
-  <div class="err" id="chatErr"></div>
-</section>
-
-<section id="tab-monitor">
-  <div class="stats">
-    <div class="stat"><b id="c-rate">0%</b><span>Cache hit</span></div>
-    <div class="stat"><b id="u-req">0</b><span>Requests</span></div>
-    <div class="stat"><b id="u-tok">0</b><span>Tokens</span></div>
-  </div>
-  <div class="card">
-    <div class="row" style="margin-bottom:12px"><span class="small" style="flex:1">Response cache</span><button class="text" id="cacheToggle" onclick="cacheToggle()">Disable</button></div>
-    <div class="row"><input id="cacheTtl" type="number" min="1" max="86400" style="flex:1"><button onclick="cacheApply()">TTL</button><button class="danger" onclick="cacheClear()">Clear</button></div>
-    <div class="hint" id="cacheHint"></div>
-  </div>
-  <h2>Last 7 days</h2><div class="card" id="usageDays"></div>
-  <h2>By provider</h2><div class="card" id="usageProviders"></div>
-</section>
-
-<section id="tab-admin">
-  <div id="adminOnly" style="display:none">
-    <h2>Create teammate</h2>
-    <div class="card">
-      <div class="row"><input id="newName" placeholder="Name" style="flex:2"><input id="newRpm" type="number" value="60" style="flex:1"><input id="newRpd" type="number" value="2000" style="flex:1"></div>
-      <input id="newPass" type="password" placeholder="Optional login password (min 8 chars)" autocomplete="new-password" style="margin-top:8px">
-      <button class="primary wide" style="margin-top:10px" onclick="createUser()">Create token</button>
-      <div class="hint">RPM / RPD are that teammate's personal caps. With a password they can sign in with username + password instead of a token.</div>
-      <div id="newTokenBox" style="display:none;margin-top:12px"><div class="label">New token — copy now</div><div class="value"><code id="newToken"></code><button class="text" onclick="copyText(document.getElementById('newToken').textContent)">Copy</button></div></div>
+    <div class="px-3 pt-3 pb-1">
+      <div class="px-2.5 py-2 rounded-lg bg-[#121216] border hairline flex items-center justify-between">
+        <div class="flex items-center gap-2 min-w-0"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#10b981] shrink-0"></span><span id="nodeUrl" class="mono text-[11px] text-zinc-300 truncate">connecting…</span></div>
+        <span id="nodeRole" class="mono text-[10px] text-zinc-500">—</span>
+      </div>
     </div>
-    <h2>Teammates</h2><div class="card" id="userList"></div>
-    <h2>Paid usage (for later billing)</h2><div class="card" id="billing"></div>
-    <h2>Master API key</h2>
-    <div class="card">
-      <div class="field"><span class="label">Master API key</span><div class="value"><code id="masterKey">…</code><button class="text" onclick="revealMaster()">Reveal</button><button class="text" onclick="copyMaster()">Copy</button></div></div>
-      <div class="row" style="margin-top:10px"><span class="small" style="flex:1" id="masterEnvHint"></span><button class="text" id="masterRotBtn" onclick="rotateMaster()">Rotate</button></div>
-      <div class="hint">The master key works like the admin token for API calls. Keep it secret.</div>
+    <nav class="px-2.5 py-3 space-y-5 flex-1" aria-label="Sidebar">
+      <div>
+        <div class="px-2 mb-1.5 text-[10px] font-medium tracking-wider uppercase text-zinc-500">Observability</div>
+        <div class="space-y-0.5">
+          <button data-tab="overview" onclick="switchTab('overview')" class="nav-btn w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors"><i data-lucide="bar-chart-2" class="w-4 h-4"></i><span>Overview</span></button>
+          <button data-tab="logs" onclick="switchTab('logs')" class="nav-btn w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors"><i data-lucide="list" class="w-4 h-4"></i><span>Request Logs</span><span id="navLogCount" class="ml-auto mono text-[10px] text-zinc-500">0</span></button>
+        </div>
+      </div>
+      <div>
+        <div class="px-2 mb-1.5 text-[10px] font-medium tracking-wider uppercase text-zinc-500">Gateway</div>
+        <div class="space-y-0.5">
+          <button data-tab="playground" onclick="switchTab('playground')" class="nav-btn w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors"><i data-lucide="terminal" class="w-4 h-4"></i><span>Playground</span></button>
+          <button data-tab="keys" onclick="switchTab('keys')" class="nav-btn w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors"><i data-lucide="layers" class="w-4 h-4"></i><span>Providers &amp; Keys</span><span id="navAlertDot" class="ml-auto w-1.5 h-1.5 rounded-full bg-amber-400 hidden"></span></button>
+          <button data-tab="routing" onclick="switchTab('routing')" class="nav-btn w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors"><i data-lucide="route" class="w-4 h-4"></i><span>Routing &amp; Stacks</span></button>
+        </div>
+      </div>
+      <div>
+        <div class="px-2 mb-1.5 text-[10px] font-medium tracking-wider uppercase text-zinc-500">System</div>
+        <div class="space-y-0.5">
+          <button data-tab="config" onclick="switchTab('config')" class="nav-btn w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors"><i data-lucide="sliders-horizontal" class="w-4 h-4"></i><span>Cache &amp; Config</span></button>
+          <button id="navAdmin" data-tab="admin" onclick="switchTab('admin')" class="nav-btn w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] font-medium transition-colors hidden"><i data-lucide="shield" class="w-4 h-4"></i><span>Admin</span></button>
+        </div>
+      </div>
+    </nav>
+  </div>
+  <div class="p-3 border-t hairline space-y-2">
+    <div class="flex items-center gap-2 px-1">
+      <div class="w-7 h-7 rounded-full bg-white/[0.06] border hairline flex items-center justify-center text-[10px] mono"><span id="identityInitial">?</span></div>
+      <div class="min-w-0"><div id="identityName" class="text-xs font-medium text-zinc-200 truncate">not connected</div><div id="identityRole" class="text-[10px] text-zinc-500">—</div></div>
     </div>
-    <h2>Admin key</h2><div class="card"><div class="row"><span class="small" style="flex:1">Rotate admin token</span><button class="text" id="rotBtn" onclick="rotate()">Rotate</button></div></div>
-    <h2>Admin password</h2>
-    <div class="card">
-      <div class="row"><input id="adminPass" type="password" placeholder="New password (min 8 chars)" autocomplete="new-password" style="flex:1"><button onclick="setAdminPass()">Set</button></div>
-      <div class="row" style="margin-top:8px"><span class="small" style="flex:1" id="adminPassHint"></span><button class="text danger" onclick="clearAdminPass()">Remove</button></div>
-      <div class="hint">Sign in with username <b>admin</b>. A password set by ADMIN_PASSWORD cannot be changed here.</div>
+    <div class="flex items-center gap-1.5">
+      <button onclick="refreshAll()" class="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#141418] hover:bg-[#1C1C22] text-zinc-300 border hairline transition-colors"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span>Refresh</span></button>
+      <button onclick="logout()" class="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-zinc-200 text-black transition-colors"><i data-lucide="log-out" class="w-3.5 h-3.5"></i><span>Logout</span></button>
     </div>
   </div>
-  <div id="adminDenied" class="empty" style="display:none">Admin access only.</div>
+</aside>
+
+<div id="sidebarBackdrop" class="hidden fixed inset-0 z-30 bg-black/60 backdrop-blur-sm lg:hidden" onclick="closeSidebar()"></div>
+
+<div class="flex-1 flex flex-col min-w-0">
+  <header class="sticky top-0 z-20 h-12 px-4 sm:px-6 bg-[#09090B]/85 backdrop-blur-md border-b hairline flex items-center justify-between gap-3">
+    <div class="flex items-center gap-3 min-w-0">
+      <button id="mobileMenuBtn" onclick="openSidebar()" class="lg:hidden p-1.5 rounded-md hover:bg-zinc-800 text-zinc-400" aria-label="Menu"><i data-lucide="menu" class="w-4 h-4"></i></button>
+      <div class="flex items-center gap-2 text-xs">
+        <span class="text-zinc-500 hidden sm:inline">logic-router</span><span class="text-zinc-700 hidden sm:inline">/</span>
+        <span id="topBreadcrumb" class="font-medium text-zinc-100">Overview</span>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <div id="rangeBtns" class="inline-flex rounded-md bg-[#121216] border hairline p-0.5 text-[11px] mono">
+        <button data-range="24h" onclick="setRange('24h')" class="range-btn px-2 py-0.5 rounded text-zinc-400 hover:text-white">24h</button>
+        <button data-range="7d" onclick="setRange('7d')" class="range-btn active px-2 py-0.5 rounded">7d</button>
+        <button data-range="30d" onclick="setRange('30d')" class="range-btn px-2 py-0.5 rounded text-zinc-400 hover:text-white">30d</button>
+      </div>
+      <button onclick="refreshAll()" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#121216] hover:bg-[#18181D] border hairline text-xs text-zinc-400 transition-colors"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Sync</span></button>
+    </div>
+  </header>
+
+  <main class="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6 pb-24 lg:pb-8">
+<section id="tab-overview" class="tab-panel space-y-6">
+  <div class="panel rounded-xl grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.07]">
+    <div class="p-4 flex flex-col justify-between gap-2">
+      <div class="flex items-center justify-between text-xs text-zinc-400"><span>Requests</span><span class="mono text-[10px] text-emerald-400">total</span></div>
+      <div class="flex items-end justify-between gap-2"><span id="kpiRequests" class="text-xl font-semibold mono text-white">0</span><svg viewBox="0 0 64 20" class="w-14 h-5"><polyline fill="none" stroke="#FAFAFA" stroke-width="1.5" points="0,16 10,14 21,15 32,9 43,11 54,5 64,3"/></svg></div>
+    </div>
+    <div class="p-4 flex flex-col justify-between gap-2">
+      <div class="flex items-center justify-between text-xs text-zinc-400"><span>Cache Hit Rate</span><span class="mono text-[10px] text-emerald-400">saved</span></div>
+      <div class="flex items-end justify-between gap-2"><span id="kpiCacheHit" class="text-xl font-semibold mono text-white">0.0%</span><svg viewBox="0 0 64 20" class="w-14 h-5"><polyline fill="none" stroke="#10B981" stroke-width="1.5" points="0,15 10,13 21,11 32,12 43,8 54,6 64,5"/></svg></div>
+    </div>
+    <div class="p-4 flex flex-col justify-between gap-2">
+      <div class="flex items-center justify-between text-xs text-zinc-400"><span>Median Latency</span><span class="mono text-[10px] text-zinc-500">p50</span></div>
+      <div class="flex items-end justify-between gap-2"><span id="kpiLatency" class="text-xl font-semibold mono text-white">—</span><svg viewBox="0 0 64 20" class="w-14 h-5"><polyline fill="none" stroke="#A1A1AA" stroke-width="1.5" points="0,6 10,8 21,7 32,12 43,10 54,14 64,15"/></svg></div>
+    </div>
+    <div class="p-4 flex flex-col justify-between gap-2">
+      <div class="flex items-center justify-between text-xs text-zinc-400"><span>Healthy Pool</span><span id="kpiStrategy" class="mono text-[10px] text-zinc-300">auto</span></div>
+      <div class="flex items-end justify-between gap-2"><span id="kpiHealth" class="text-xl font-semibold mono text-white">0 / 0</span><span id="kpiOpen" class="mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">0 open</span></div>
+    </div>
+    <div class="p-4 flex flex-col justify-between gap-2 col-span-2 sm:col-span-1">
+      <div class="flex items-center justify-between text-xs text-zinc-400"><span>Tokens Today</span><span class="mono text-[10px] text-zinc-500">in + out</span></div>
+      <div class="flex items-end justify-between gap-2"><span id="kpiTokens" class="text-xl font-semibold mono text-white">0</span><span class="mono text-[10px] text-zinc-500" id="kpiSaved">$0.0000 saved</span></div>
+    </div>
+  </div>
+
+  <div class="panel rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+    <div class="min-w-0 flex-1"><div class="text-[10px] uppercase tracking-wider text-zinc-500">OpenAI-compatible endpoint</div><code id="endpointText" class="mono text-xs text-zinc-200 break-all">—</code></div>
+    <button onclick="copyText(document.getElementById('endpointText').textContent)" class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs bg-[#141418] hover:bg-[#1C1C22] border hairline text-zinc-300"><i data-lucide="copy" class="w-3.5 h-3.5"></i>Copy</button>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <div class="panel rounded-xl p-5 lg:col-span-7">
+      <div class="flex items-center justify-between mb-4">
+        <div><h2 class="text-sm font-medium text-white">Throughput &amp; Cache Savings</h2><p class="text-xs text-zinc-500">Routed completions vs. zero-token cache hits</p></div>
+        <div class="flex items-center gap-3 text-[11px] text-zinc-400"><span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-white"></span>Total</span><span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>Cached</span></div>
+      </div>
+      <div class="relative h-64"><canvas id="usageChart"></canvas></div>
+    </div>
+    <div class="panel rounded-xl p-5 lg:col-span-5">
+      <div class="flex items-center justify-between mb-4"><div><h2 class="text-sm font-medium text-white">Provider Latency</h2><p class="text-xs text-zinc-500">Average measured latency per provider</p></div><span class="mono text-[11px] text-zinc-500">ms</span></div>
+      <div class="relative h-64"><canvas id="latencyChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <div class="panel rounded-xl p-5 lg:col-span-4 space-y-3">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-medium text-white">Quota &amp; Breaker Alerts</h2><span id="alertCountBadge" class="mono text-[11px] text-zinc-400">0 active</span></div>
+      <div id="overviewAlerts" class="space-y-2"></div>
+    </div>
+    <div class="panel rounded-xl p-5 lg:col-span-8">
+      <div class="flex items-center justify-between mb-3"><h2 class="text-sm font-medium text-white">Recent Generations</h2><button onclick="switchTab('logs')" class="text-xs text-zinc-400 hover:text-white transition-colors">View all logs &rarr;</button></div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead><tr class="border-b hairline text-zinc-500 mono text-[11px]"><th class="pb-2 pr-3 font-medium">Time</th><th class="pb-2 pr-3 font-medium">Status</th><th class="pb-2 pr-3 font-medium">Task</th><th class="pb-2 pr-3 font-medium">Model</th><th class="pb-2 pr-3 font-medium">Provider</th><th class="pb-2 text-right font-medium">Owner</th></tr></thead>
+          <tbody id="overviewRecent" class="divide-y divide-white/[0.05] mono text-[12px]"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
 </section>
 
-<section id="tab-logs">
-  <h2>Your activity</h2><div class="card" id="logs"></div>
+<section id="tab-playground" class="tab-panel hidden space-y-4">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div><h1 class="text-base font-semibold text-white">Gateway Playground</h1><p class="text-xs text-zinc-500">Send real requests through the router and inspect classification and failover.</p></div>
+    <div class="flex items-center gap-2">
+      <button onclick="clearChat()" class="px-2.5 py-1.5 rounded-md text-xs bg-[#121216] hover:bg-[#1A1A20] border hairline text-zinc-300">Clear</button>
+      <button id="sendBtn" onclick="sendMessage()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-zinc-200 text-black transition-colors"><i data-lucide="play" class="w-3.5 h-3.5"></i><span>Send</span><span class="kbd !bg-black/10 !text-black/70 !border-black/15">Ctrl+Enter</span></button>
+    </div>
+  </div>
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <div class="lg:col-span-7 panel rounded-xl p-4 space-y-4">
+      <div><label class="block text-[11px] font-medium text-zinc-400 mb-1.5">System instructions</label><input id="simSystem" type="text" placeholder="Optional system prompt" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-zinc-500" /></div>
+      <div id="chatLog" class="chat-scroll min-h-[260px] p-1"></div>
+      <div>
+        <textarea id="simPrompt" rows="2" placeholder="Ask anything…" class="w-full bg-[#09090B] border hairline rounded-lg p-3 text-sm text-zinc-100 focus:outline-none focus:border-zinc-500" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();sendMessage()}"></textarea>
+        <div id="chatErr" class="text-[11px] text-red-400 mt-1 min-h-[14px]"></div>
+      </div>
+    </div>
+    <div class="lg:col-span-5 space-y-5">
+      <div class="panel rounded-xl p-4 space-y-3.5">
+        <h2 class="text-xs font-medium text-zinc-300">Run settings</h2>
+        <div><label class="block text-[11px] text-zinc-500 mb-1">Model alias</label><select id="simModel" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-xs text-white mono"></select></div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="block text-[11px] text-zinc-500 mb-1">Cache policy</label><select id="simCache" class="w-full bg-[#09090B] border hairline rounded-lg px-2.5 py-2 text-xs text-white mono"><option value="default">default TTL</option><option value="no-cache">no-cache</option></select></div>
+          <div><label class="block text-[11px] text-zinc-500 mb-1">Stream</label><select class="w-full bg-[#09090B] border hairline rounded-lg px-2.5 py-2 text-xs text-white mono"><option>stream on</option></select></div>
+        </div>
+        <div id="playgroundIdentity" class="text-[11px] text-zinc-500"></div>
+      </div>
+      <div class="panel rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between"><span class="text-xs font-medium text-zinc-300">Route execution trace</span><span id="traceTotal" class="mono text-[11px] text-zinc-500">Ready</span></div>
+        <div id="traceBox" class="mono text-[11px] text-zinc-400 p-2.5 rounded-lg bg-[#09090B] border hairline">Send a message to trace local classification and upstream selection.</div>
+      </div>
+      <div class="panel rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between"><span class="text-xs font-medium text-zinc-300">Generated cURL</span><button onclick="copyCurl()" class="text-[11px] text-zinc-400 hover:text-white mono">Copy</button></div>
+        <pre id="simCurl" class="p-3 rounded-lg bg-[#09090B] border hairline mono text-[11px] text-zinc-300 overflow-x-auto whitespace-pre-wrap">curl -s https://your-router/v1/chat/completions ...</pre>
+      </div>
+    </div>
+  </div>
 </section>
+<section id="tab-keys" class="tab-panel hidden space-y-4">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div><h1 class="text-base font-semibold text-white">Providers &amp; Circuit Breakers</h1><p class="text-xs text-zinc-500">Your free-tier and custom upstream keys, with live quota and breaker state.</p></div>
+    <div class="flex items-center gap-2">
+      <select id="keyFilter" onchange="renderKeys()" class="bg-[#121216] border hairline rounded-md px-2.5 py-1.5 text-xs text-zinc-200">
+        <option value="all">All keys</option><option value="healthy">Healthy</option><option value="cooling">Cooling down</option><option value="paused">Paused</option><option value="paid">Paid tier</option>
+      </select>
+      <button onclick="openAddKey()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-zinc-200 text-black transition-colors"><i data-lucide="plus" class="w-3.5 h-3.5"></i><span>Add Key</span></button>
+    </div>
+  </div>
+  <div class="panel rounded-xl grid grid-cols-3 divide-x divide-white/[0.07]">
+    <div class="p-3.5"><div class="text-[10px] uppercase tracking-wider text-zinc-500">Keys</div><div id="keysCount" class="mono text-lg font-semibold text-white">0</div></div>
+    <div class="p-3.5"><div class="text-[10px] uppercase tracking-wider text-zinc-500">Healthy</div><div id="keysHealthy" class="mono text-lg font-semibold text-emerald-400">0</div></div>
+    <div class="p-3.5"><div class="text-[10px] uppercase tracking-wider text-zinc-500">Paid / Free</div><div id="keysTiers" class="mono text-lg font-semibold text-white">0 / 0</div></div>
+  </div>
+  <div class="panel rounded-xl overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs min-w-[760px]">
+        <thead><tr class="border-b hairline text-zinc-500 mono text-[11px] bg-white/[0.02]"><th class="py-2.5 px-4 font-medium">Provider / Key</th><th class="py-2.5 px-4 font-medium">Breaker</th><th class="py-2.5 px-4 font-medium">RPM</th><th class="py-2.5 px-4 font-medium">Daily quota (RPD)</th><th class="py-2.5 px-4 font-medium">Latency</th><th class="py-2.5 px-4 font-medium">Tier</th><th class="py-2.5 px-4 text-right font-medium">Actions</th></tr></thead>
+        <tbody id="keysBody" class="divide-y divide-white/[0.05]"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="tab-routing" class="tab-panel hidden space-y-5">
+  <div><h1 class="text-base font-semibold text-white">Routing &amp; Failover Stacks</h1><p class="text-xs text-zinc-500">Configure <code class="mono text-zinc-300">PATCH /api/routing</code> strategy and the preferred provider chain.</p></div>
+  <div id="routingReadonly" class="hidden panel rounded-xl p-4 text-xs text-zinc-400">Routing controls are admin-only. The current strategy and chain are shown below.</div>
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <div class="lg:col-span-6 panel rounded-xl p-5 space-y-4">
+      <h2 class="text-xs font-medium uppercase tracking-wider text-zinc-400">Strategy</h2>
+      <div class="grid grid-cols-2 gap-2.5" id="strategyButtons">
+        <button data-strategy="auto" onclick="setStrategy('auto')" class="strat-btn p-3 rounded-lg text-left transition-colors"><div class="mono text-xs font-semibold">auto</div><div class="text-[11px] text-zinc-400 mt-0.5">Prompt classifier + score</div></button>
+        <button data-strategy="health" onclick="setStrategy('health')" class="strat-btn p-3 rounded-lg text-left transition-colors"><div class="mono text-xs font-semibold">health</div><div class="text-[11px] text-zinc-400 mt-0.5">Fewest errors &amp; headroom</div></button>
+        <button data-strategy="latency" onclick="setStrategy('latency')" class="strat-btn p-3 rounded-lg text-left transition-colors"><div class="mono text-xs font-semibold">latency</div><div class="text-[11px] text-zinc-400 mt-0.5">Lowest measured latency</div></button>
+        <button data-strategy="round-robin" onclick="setStrategy('round-robin')" class="strat-btn p-3 rounded-lg text-left transition-colors"><div class="mono text-xs font-semibold">round-robin</div><div class="text-[11px] text-zinc-400 mt-0.5">Even key rotation</div></button>
+      </div>
+      <div class="pt-2 border-t hairline">
+        <div class="flex items-center justify-between mb-2"><span class="text-xs font-medium text-zinc-300">Preferred provider chain</span><span class="text-[11px] text-zinc-500">Priority order</span></div>
+        <div id="chainList" class="space-y-1.5"></div>
+        <div class="flex items-center gap-2 mt-2.5 adminOnlyInline">
+          <select id="chainAddSelect" class="flex-1 bg-[#09090B] border hairline rounded-lg px-2.5 py-1.5 text-xs text-zinc-200"></select>
+          <button onclick="addChainProvider()" class="px-2.5 py-1.5 rounded-md text-xs bg-[#141418] hover:bg-[#1C1C22] border hairline text-zinc-300">Add</button>
+        </div>
+      </div>
+    </div>
+    <div class="lg:col-span-6 panel rounded-xl p-5 space-y-3">
+      <h2 class="text-xs font-medium uppercase tracking-wider text-zinc-400">Model aliases (<code>/v1/models</code>)</h2>
+      <div id="aliasList" class="divide-y divide-white/[0.06]"></div>
+    </div>
+  </div>
+</section>
+<section id="tab-logs" class="tab-panel hidden space-y-4">
+  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div><h1 class="text-base font-semibold text-white">Request Logs</h1><p class="text-xs text-zinc-500">Classification, upstream selection, status, and owner for recent requests.</p></div>
+    <div class="flex items-center gap-2">
+      <select id="logKindFilter" onchange="renderLogs()" class="bg-[#121216] border hairline rounded-md px-2.5 py-1.5 text-xs text-zinc-200"><option value="all">All statuses</option><option value="ok">OK</option><option value="fail">Failed</option><option value="auth">Auth / admin</option></select>
+      <select id="logTaskFilter" onchange="renderLogs()" class="bg-[#121216] border hairline rounded-md px-2.5 py-1.5 text-xs text-zinc-200"><option value="all">All tasks</option></select>
+      <span id="logCount" class="mono text-[11px] text-zinc-500">0</span>
+    </div>
+  </div>
+  <div class="panel rounded-xl overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs min-w-[760px]">
+        <thead><tr class="border-b hairline text-zinc-500 mono text-[11px] bg-white/[0.02]"><th class="py-2.5 px-4 font-medium">Timestamp</th><th class="py-2.5 px-4 font-medium">Status</th><th class="py-2.5 px-4 font-medium">Task</th><th class="py-2.5 px-4 font-medium">Model</th><th class="py-2.5 px-4 font-medium">Upstream</th><th class="py-2.5 px-4 font-medium">Owner</th><th class="py-2.5 px-4 text-right font-medium">Stream</th></tr></thead>
+        <tbody id="logsBody" class="divide-y divide-white/[0.05] mono text-[12px]"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="tab-config" class="tab-panel hidden space-y-5">
+  <div><h1 class="text-base font-semibold text-white">Cache, Runtime Config &amp; Snapshots</h1><p class="text-xs text-zinc-500">Hot-tune runtime limits, flush the response cache, and restore state backups.</p></div>
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <div class="lg:col-span-7 panel rounded-xl p-5 space-y-4">
+      <div class="flex items-center justify-between"><h2 class="text-sm font-medium text-white">Runtime parameters</h2><button onclick="loadConfig()" class="text-xs text-zinc-400 hover:text-white">Reload</button></div>
+      <div id="configFields" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+      <div id="configErr" class="text-[11px] text-red-400 min-h-[14px]"></div>
+      <div class="pt-3 border-t hairline flex items-center justify-between"><span class="text-xs text-zinc-500">Applied in memory immediately</span><button id="saveConfigBtn" onclick="saveConfig()" class="adminOnlyInline px-3.5 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-zinc-200 text-black transition-colors">Apply changes</button></div>
+    </div>
+    <div class="lg:col-span-5 space-y-5">
+      <div class="panel rounded-xl p-5 space-y-3">
+        <div class="flex items-center justify-between"><div><h2 class="text-sm font-medium text-white">In-memory cache</h2><p id="cacheDetail" class="text-xs text-zinc-500 mt-0.5">—</p></div><button onclick="flushCache()" class="adminOnlyInline px-2.5 py-1 rounded-md text-xs bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20">Flush</button></div>
+        <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden"><div id="cacheBar" class="h-full bg-white transition-all" style="width:0%"></div></div>
+        <div id="cacheStats" class="grid grid-cols-3 gap-2 text-center"></div>
+      </div>
+      <div class="panel rounded-xl p-5 space-y-3">
+        <div class="flex items-center justify-between"><h2 class="text-sm font-medium text-white">Atomic backups</h2><button onclick="createBackup()" class="adminOnlyInline px-2.5 py-1 rounded-md text-xs bg-[#18181D] hover:bg-zinc-800 border hairline text-zinc-200">Snapshot</button></div>
+        <div id="backupsList" class="space-y-2"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="tab-admin" class="tab-panel hidden space-y-5">
+  <div id="adminOnly" class="hidden space-y-5">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3"><div><h1 class="text-base font-semibold text-white">Admin</h1><p class="text-xs text-zinc-500">Teammates, master key, admin password, and paid usage.</p></div></div>
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div class="lg:col-span-5 panel rounded-xl p-5 space-y-3">
+        <h2 class="text-sm font-medium text-white">Master API key</h2>
+        <div class="flex items-center gap-2 p-2.5 rounded-lg bg-[#09090B] border hairline"><code id="masterKeyVal" class="mono text-xs text-zinc-200 flex-1 truncate">…</code><button id="revealMasterBtn" onclick="revealMasterKey()" class="text-[11px] text-zinc-400 hover:text-white">Reveal</button><button onclick="copyText(masterFullKey)" class="text-[11px] text-zinc-400 hover:text-white">Copy</button></div>
+        <div class="flex items-center justify-between gap-2"><span id="masterKeyHint" class="text-[11px] text-zinc-500">—</span><button id="rotateMasterBtn" onclick="rotateMasterKey()" class="px-2.5 py-1 rounded-md text-xs bg-[#18181D] hover:bg-zinc-800 border hairline text-zinc-200">Rotate</button></div>
+      </div>
+      <div class="lg:col-span-7 panel rounded-xl p-5 space-y-3">
+        <div class="flex items-center justify-between"><h2 class="text-sm font-medium text-white">Admin password</h2><span id="adminPassHint" class="text-[11px] text-zinc-500">—</span></div>
+        <div class="flex items-center gap-2"><input id="adminPassInput" type="password" autocomplete="new-password" placeholder="New password (min 8 chars)" class="flex-1 bg-[#09090B] border hairline rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-zinc-500" /><button onclick="setAdminPassword()" class="px-3 py-1.5 rounded-md text-xs bg-white hover:bg-zinc-200 text-black">Set</button></div>
+        <div class="flex items-center justify-between"><span class="text-[11px] text-zinc-500">Sign in as <b class="text-zinc-300">admin</b>. Env-managed passwords cannot be changed here.</span><button onclick="clearAdminPassword()" class="px-2.5 py-1 rounded-md text-xs text-red-400 hover:bg-red-500/10">Remove</button></div>
+      </div>
+    </div>
+
+    <div class="panel rounded-xl p-5 space-y-3">
+      <h2 class="text-sm font-medium text-white">Create teammate</h2>
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        <input id="userName" placeholder="Name" class="col-span-2 sm:col-span-1 bg-[#09090B] border hairline rounded-lg px-3 py-2 text-xs text-white" />
+        <input id="userRpm" type="number" value="60" min="1" placeholder="RPM" class="bg-[#09090B] border hairline rounded-lg px-3 py-2 text-xs text-white mono" />
+        <input id="userRpd" type="number" value="2000" min="1" placeholder="RPD" class="bg-[#09090B] border hairline rounded-lg px-3 py-2 text-xs text-white mono" />
+        <input id="userPass" type="password" autocomplete="new-password" placeholder="Optional password" class="bg-[#09090B] border hairline rounded-lg px-3 py-2 text-xs text-white" />
+        <button onclick="createUser()" class="px-3 py-2 rounded-md text-xs font-medium bg-white hover:bg-zinc-200 text-black">Create</button>
+      </div>
+      <p class="text-[11px] text-zinc-500">Teammates can sign in with their name + password, or with the token shown after creation.</p>
+    </div>
+
+    <div class="panel rounded-xl overflow-hidden">
+      <div class="px-4 py-3 border-b hairline flex items-center justify-between"><h2 class="text-sm font-medium text-white">Teammates</h2><span id="userCount" class="mono text-[11px] text-zinc-500">0</span></div>
+      <div class="overflow-x-auto"><table class="w-full text-left text-xs min-w-[860px]"><thead><tr class="border-b hairline text-zinc-500 mono text-[11px] bg-white/[0.02]"><th class="py-2.5 px-4 font-medium">Name</th><th class="py-2.5 px-4 font-medium">Token</th><th class="py-2.5 px-4 font-medium">RPM / RPD</th><th class="py-2.5 px-4 font-medium">Used today</th><th class="py-2.5 px-4 font-medium">Password</th><th class="py-2.5 px-4 text-right font-medium">Actions</th></tr></thead><tbody id="usersBody" class="divide-y divide-white/[0.05]"></tbody></table></div>
+    </div>
+
+    <div class="panel rounded-xl overflow-hidden">
+      <div class="px-4 py-3 border-b hairline flex items-center justify-between"><h2 class="text-sm font-medium text-white">Paid usage (estimate)</h2><span id="billingTotal" class="mono text-[11px] text-zinc-500">$0.0000</span></div>
+      <div class="overflow-x-auto"><table class="w-full text-left text-xs min-w-[560px]"><thead><tr class="border-b hairline text-zinc-500 mono text-[11px] bg-white/[0.02]"><th class="py-2.5 px-4 font-medium">User</th><th class="py-2.5 px-4 text-right font-medium">Requests</th><th class="py-2.5 px-4 text-right font-medium">Tokens</th><th class="py-2.5 px-4 text-right font-medium">Est. cost</th></tr></thead><tbody id="billingBody" class="divide-y divide-white/[0.05] mono text-[12px]"></tbody></table></div>
+    </div>
+  </div>
+  <div id="adminDenied" class="hidden panel rounded-xl p-8 text-center text-sm text-zinc-400">Admin access only.</div>
+</section>
+  </main>
 </div>
 
-<nav>
-  <button class="on" data-tab="home" onclick="go('home')">Home</button>
-  <button data-tab="keys" onclick="go('keys')">Keys</button>
-  <button data-tab="chat" onclick="go('chat')">Chat</button>
-  <button data-tab="monitor" onclick="go('monitor')">Monitor</button>
-  <button data-tab="admin" onclick="go('admin')">Admin</button>
-  <button data-tab="logs" onclick="go('logs')">Logs</button>
+<!-- Mobile nav -->
+<nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#0B0B0E]/95 backdrop-blur-md border-t hairline px-2 pb-[env(safe-area-inset-bottom)]">
+  <div class="grid grid-cols-5 gap-1 max-w-lg mx-auto">
+    <button data-tab="overview" onclick="switchTab('overview')" class="mnav-btn transition-colors"><i data-lucide="bar-chart-2" class="w-5 h-5"></i><span>Overview</span></button>
+    <button data-tab="playground" onclick="switchTab('playground')" class="mnav-btn transition-colors"><i data-lucide="terminal" class="w-5 h-5"></i><span>Play</span></button>
+    <button data-tab="keys" onclick="switchTab('keys')" class="mnav-btn transition-colors"><i data-lucide="layers" class="w-5 h-5"></i><span>Keys</span></button>
+    <button data-tab="logs" onclick="switchTab('logs')" class="mnav-btn transition-colors"><i data-lucide="list" class="w-5 h-5"></i><span>Logs</span></button>
+    <button onclick="openSidebar()" class="mnav-btn transition-colors"><i data-lucide="menu" class="w-5 h-5"></i><span>More</span></button>
+  </div>
 </nav>
-<div id="toast"></div>
 
+<div id="toast" class="hidden fixed bottom-20 lg:bottom-5 right-4 z-50 px-3.5 py-2 rounded-lg bg-[#141418] border hairline text-xs text-zinc-100 shadow-2xl flex items-center gap-2 max-w-[88vw]"></div>
+<div id="addKeyModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="panel rounded-xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+    <div class="flex items-center justify-between"><h3 class="text-sm font-semibold text-white">Add provider key</h3><button onclick="closeAddKey()" class="text-zinc-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button></div>
+    <form id="addKeyForm" onsubmit="submitAddKey(event)" class="space-y-3 text-xs">
+      <div>
+        <label class="block text-zinc-400 mb-1">Provider</label>
+        <select id="newKeyProvider" onchange="toggleCustomFields()" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-white"></select>
+        <p id="providerHint" class="text-[11px] text-zinc-500 mt-1"></p>
+      </div>
+      <div id="customFields" class="hidden space-y-3 p-3 rounded-lg bg-[#09090B] border border-white/[0.06]">
+        <div><label class="block text-zinc-400 mb-1">Base URL</label><input id="newKeyBaseUrl" type="url" placeholder="https://api.example.com/v1" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-white mono" /></div>
+        <div><label class="block text-zinc-400 mb-1">Model ID</label><input id="newKeyModel" type="text" placeholder="e.g. gpt-4o-mini" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-white mono" /></div>
+        <p class="text-[11px] text-zinc-500">The router sends <code class="mono">POST &lt;base&gt;/chat/completions</code> with this model. Both are required for custom endpoints.</p>
+      </div>
+      <div><label class="block text-zinc-400 mb-1">Label <span class="text-zinc-600">(optional)</span></label><input id="newKeyLabel" type="text" placeholder="e.g. work-openai" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-white" /></div>
+      <div><label class="block text-zinc-400 mb-1">API key</label><input id="newKeyValue" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-white mono" /></div>
+      <div id="adminKeyFields" class="hidden space-y-3 pt-2 border-t hairline">
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="block text-zinc-400 mb-1">Owner</label><select id="newKeyOwner" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-white"></select></div>
+          <div><label class="block text-zinc-400 mb-1">Tier</label><select id="newKeyTier" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-white"><option value="free">Free pool</option><option value="paid">Paid route</option></select></div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><label class="block text-zinc-400 mb-1">RPM limit</label><input id="newKeyRpm" type="number" min="1" placeholder="provider default" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-white mono" /></div>
+          <div><label class="block text-zinc-400 mb-1">RPD limit</label><input id="newKeyRpd" type="number" min="1" placeholder="provider default" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-2 text-white mono" /></div>
+        </div>
+        <label class="flex items-center gap-2 text-zinc-300"><input id="newKeyBackup" type="checkbox" class="rounded bg-[#09090B] border-zinc-700" /><span>Backup key (only used when primaries are down)</span></label>
+      </div>
+      <div id="addKeyErr" class="text-[11px] text-red-400 min-h-[14px]"></div>
+      <div class="flex justify-end gap-2 pt-1"><button type="button" onclick="closeAddKey()" class="px-3 py-1.5 rounded-md bg-zinc-800 text-zinc-300 hover:bg-zinc-700">Cancel</button><button type="submit" class="px-4 py-1.5 rounded-md bg-white text-black hover:bg-zinc-200 font-medium">Save key</button></div>
+    </form>
+  </div>
+</div>
 <script>
-let TOKEN=sessionStorage.getItem('logic-router-token')||'';
-// Same-origin by default. A host that serves only the static UI (GitHub Pages)
-// injects window.LR_API_BASE to point at the router backend.
 const API_BASE=(window.LR_API_BASE||'').replace(/\/+$/,'');
-const H=()=>({'Content-Type':'application/json','Authorization':'Bearer '+TOKEN});
-let catalog={},selectedProvider='groq',streaming=false,cacheCfg={},cacheData=null,usageData=null,statusData=null;
 const $=id=>document.getElementById(id);
-function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function toast(msg,bad){const t=$('toast');t.textContent=msg;t.className='show'+(bad?' bad':'');clearTimeout(t._t);t._t=setTimeout(()=>t.className='',2600);}
-function login(){const v=$('loginToken').value.trim();if(!v){$('loginErr').textContent='Paste a token';return;}TOKEN=v;sessionStorage.setItem('logic-router-token',v);$('loginToken').value='';$('loginPass').value='';$('login').style.display='none';$('loginErr').textContent='';refresh();}
-async function loginPassword(){const username=$('loginUser').value.trim(),password=$('loginPass').value;if(!username||!password){$('loginErr').textContent='Enter username and password';return}$('loginErr').textContent='';try{const r=await fetch(API_BASE+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error?.message||d.error||('HTTP '+r.status));TOKEN=d.token;sessionStorage.setItem('logic-router-token',TOKEN);$('loginPass').value='';$('login').style.display='none';toast('Signed in as '+d.identity.name);refresh()}catch(e){$('loginErr').textContent=e.message}}
-async function copyText(txt){try{await navigator.clipboard.writeText(txt)}catch(e){const ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';document.body.appendChild(ta);ta.select();try{document.execCommand('copy')}catch{}ta.remove()}toast('Copied');}
-function cp(id){copyText($(id).textContent.trim());}
-async function api(url,opts={}){const r=await fetch(API_BASE+url,{...opts,headers:{...H(),...(opts.headers||{})}});let d;try{d=await r.json()}catch{d={error:{message:'HTTP '+r.status}}};if(r.status===401){sessionStorage.removeItem('logic-router-token');$('login').style.display='grid';throw new Error('session expired')}if(!r.ok)throw new Error(d.error?.message||d.error||('HTTP '+r.status));return d;}
-function go(tab){document.querySelectorAll('section').forEach(s=>s.classList.toggle('active',s.id==='tab-'+tab));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));window.scrollTo({top:0,behavior:'smooth'});}
-function fmtNum(n){n=Number(n)||0;return n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?(n/1e3).toFixed(1)+'k':String(n)}
-function fmtMoney(n){return '$'+(Number(n)||0).toFixed(4)}
-function pick(id){selectedProvider=id;document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('sel',c.dataset.p===id));const p=catalog[id];$('hint').textContent=p?`Get a key at ${p.keyHint} · ${p.rpm?p.rpm+' RPM':'dynamic'}${p.rpd?' · '+p.rpd+'/day':p.rph?' · '+p.rph+'/hour':' · no published daily cap'}`:'Enter baseUrl|key';$('addErr').textContent='';}
-function renderChips(){const box=$('chips');if(box.children.length)return;for(const [id,p] of Object.entries(catalog)){const b=document.createElement('button');b.className='chip';b.dataset.p=id;b.textContent=p.name;b.onclick=()=>pick(id);box.appendChild(b)}const c=document.createElement('button');c.className='chip';c.dataset.p='custom';c.textContent='Custom URL';c.onclick=()=>pick('custom');box.appendChild(c);pick('groq')}
-function renderModels(admin){const sel=$('model');if(sel.options.length)return;const ids=admin?['auto','paid','openai/gpt-oss-120b','gemini-3.8-flash','deepseek-v4.1-flash:free']:['auto','paid'];for(const m of ids){const o=document.createElement('option');o.value=m;o.textContent=m;sel.appendChild(o)}}
-function renderKeys(keys){$('keyCount').textContent=keys.length;const box=$('keys');if(!keys.length){box.innerHTML='<div class="empty">No keys yet. Add a free provider to join the shared pool.</div>';return}box.innerHTML=keys.map(k=>{const p=catalog[k.provider];const name=p?p.name:(k.label?esc(k.label.replace(/^https?:\/\//,'')):'Custom');const r1=p&&p.rpm?Math.min(100,Math.round(k.rpm/p.rpm*100)):0;const r2=p&&p.rpd?Math.min(100,Math.round(k.rpd/p.rpd*100)):0;return `<div class="keycard"><div class="keyhead"><b>${esc(name)}</b><span class="pill ${k.tier==='paid'?'cool':''}">${k.tier}</span><span class="pill ${k.enabled?'on':'off'}">${k.enabled?'active':'paused'}</span>${k.cooling>0?`<span class="pill cool">${Math.ceil(k.cooling/1000)}s</span>`:''}<span class="spacer"></span><span class="small">${esc(k.masked)}</span></div><div class="small" style="margin-top:7px">${esc(k.ownerId)} · ${k.rpm}/min${p&&p.rpm?'/'+p.rpm:''} · ${k.rpd} today${p&&p.rpd?'/'+p.rpd:''} · ${k.fails} fails</div>${p&&p.rpm?`<div class="bar"><i style="width:${r1}%"></i></div>`:''}${p&&p.rpd?`<div class="bar w"><i style="width:${r2}%"></i></div>`:''}<div class="actions"><button class="text" onclick="act('${k.id}','${k.enabled?'enabled:false':'enabled:true'}')">${k.enabled?'Pause':'Enable'}</button>${k.cooling>0?`<button class="text" onclick="act('${k.id}','uncool')">Clear cooldown</button>`:''}<button class="text danger" data-c="0" onclick="del(this,'${k.id}')">Remove</button></div></div>`}).join('')}
-function renderLogs(log){$('logs').innerHTML=log.length?log.map(l=>`<div class="log"><span class="tag ${l.kind==='ok'?'':'fail'}">${esc(l.kind)}</span><span>${esc(l.provider||'')} ${esc(l.model||'')}${l.status?' · '+l.status:''}</span><time>${esc((l.t||'').slice(11,19))}</time></div>`).join(''):'<div class="small">No requests yet.</div>'}
-function renderCache(c,cfg){cacheData=c;cacheCfg=cfg;$('c-rate').textContent=c.hitRate+'%';$('cacheToggle').textContent=c.enabled?'Disable':'Enable';if(document.activeElement!==$('cacheTtl'))$('cacheTtl').value=Math.round(c.ttl/1000);$('cacheHint').textContent=`${c.enabled?'On':'Off'} · ${c.entries} entries · ${(c.bytes/1024).toFixed(1)} KB · saved ${c.hits+c.coalesced+c.stale} requests`}
-function renderUsage(u){if(!u)return;usageData=u;$('u-req').textContent=fmtNum(u.totals.requests);$('u-tok').textContent=fmtNum(u.totals.tokensIn+u.totals.tokensOut);const max=Math.max(1,...u.days.map(d=>d.requests));$('usageDays').innerHTML=u.days.length?u.days.map(d=>`<div style="margin-bottom:9px"><div class="row"><span class="small" style="flex:1">${esc(d.day)}</span><span class="small">${d.requests} req · ${fmtNum(d.tokensIn+d.tokensOut)} tok</span></div><div class="barline"><i style="width:${Math.round(d.requests/max*100)}%"></i></div></div>`).join(''):'<div class="small">No usage yet.</div>';const prov=Object.entries(u.providers||{}).sort((a,b)=>b[1].requests-a[1].requests);$('usageProviders').innerHTML=prov.length?`<table><thead><tr><th>Provider</th><th class="num">Req</th><th class="num">Tokens</th></tr></thead><tbody>${prov.map(([n,v])=>`<tr><td>${esc(n)}</td><td class="num">${v.requests}</td><td class="num">${fmtNum(v.tokensIn+v.tokensOut)}</td></tr>`).join('')}</tbody></table>`:'<div class="small">No provider usage yet.</div>'}
-function renderAdmin(users,billing){$('adminOnly').style.display='';$('adminDenied').style.display='none';$('adminKeyOpts').style.display='flex';const sel=$('keyOwner');if(sel.options.length===1){for(const u of users){const o=document.createElement('option');o.value=u.id;o.textContent=u.name;sel.appendChild(o)}}const rows=users.map(u=>`<div class="keycard"><div class="keyhead"><b>${esc(u.name)}</b><span class="pill ${u.enabled?'on':'off'}">${u.enabled?'active':'paused'}</span><span class="spacer"></span><span class="small">${u.keys} keys</span></div><div class="small" style="margin-top:6px">${u.usedMin}/${u.rpmLimit} RPM · ${u.usedDay}/${u.rpdLimit} RPD</div><div class="keyhead" style="margin-top:6px"><code class="small">${esc(u.token)}</code></div><div class="actions"><button class="text" onclick="rotateUser('${u.id}')">Rotate token</button><button class="text" onclick="toggleUser('${u.id}',${!u.enabled})">${u.enabled?'Pause':'Enable'}</button><button class="text" onclick="setUserPass('${u.id}')">${u.password?'Change password':'Set password'}</button>${u.password?`<button class="text danger" onclick="clearUserPass('${u.id}')">Clear password</button>`:''}<button class="text danger" data-c="0" onclick="delUser(this,'${u.id}')">Delete</button></div></div>`).join('');$('userList').innerHTML=rows||'<div class="small">No teammates yet.</div>';$('billing').innerHTML=billing?`<table><thead><tr><th>User</th><th class="num">Req</th><th class="num">Tokens</th><th class="num">Est.</th></tr></thead><tbody>${billing.users.map(u=>`<tr><td>${esc(u.name)}</td><td class="num">${u.requests}</td><td class="num">${fmtNum(u.tokensIn+u.tokensOut)}</td><td class="num">${fmtMoney(u.estCost)}</td></tr>`).join('')}</tbody></table><div class="hint">Total ${fmtMoney(billing.total.estCost)} · rates ${billing.rates.in}/${billing.rates.out} USD per 1M tokens (estimate)</div>`:'<div class="small">No paid usage yet.</div>'}
-async function refresh(){if(!TOKEN)return;try{
-  const s=await api('/api/status');statusData=s;
-  $('identity').textContent=s.identity.name+(s.quota?' · '+s.quota.usedMin+'/'+s.quota.rpmLimit+' RPM':'');
-  $('role').textContent=s.identity.admin?'admin':'user';
-  $('endpoint').textContent=s.endpoint;$('token').textContent=s.apiToken||TOKEN;catalog=s.catalog;renderChips();renderModels(s.identity.admin);renderKeys(s.keys);renderLogs(s.log);
-  $('s-keys').textContent=s.keys.length;$('s-req').textContent=s.keys.reduce((a,k)=>a+k.rpd,0);$('s-quota').textContent=s.quota?s.quota.rpmLimit:'∞';
-  $('quotaCard').innerHTML=s.quota?`<div class="small">Your personal quota</div><div class="bar"><i style="width:${Math.min(100,Math.round(s.quota.usedMin/s.quota.rpmLimit*100))}%"></i></div><div class="hint">${s.quota.usedMin}/${s.quota.rpmLimit} requests this minute · ${s.quota.usedDay}/${s.quota.rpdLimit} today</div>`:'<div class="small">Admin: no personal quota. All keys and teammates are visible.</div>';
-  const [c,u,cfg]=await Promise.all([api('/api/cache'),api('/api/usage'),api('/api/config')]);renderCache(c,cfg);renderUsage(u);
-  if(s.identity.admin){loadMasterKey(s.passwordLogin);try{const [us,bi]=await Promise.all([api('/api/users'),api('/api/billing')]);renderAdmin(us.users,bi)}catch(e){toast(e.message,true)}}
-  else{$('adminOnly').style.display='none';$('adminDenied').style.display='';$('adminKeyOpts').style.display='none'}
-}catch(e){if(e.message!=='session expired')toast('Status: '+e.message,true)}}
-async function addKey(){const key=$('key').value.trim();if(!key){$('addErr').textContent='Paste a key first';return}let body={provider:selectedProvider,key,label:''};if(selectedProvider==='custom'){const i=key.indexOf('|');if(i<1){$('addErr').textContent='Use baseUrl|key';return}body.label=key.slice(0,i).trim();body.key=key.slice(i+1).trim()}if(statusData?.identity.admin){body.ownerId=$('keyOwner').value;body.tier=$('keyTier').value}const btn=$('addBtn');btn.disabled=true;btn.textContent='Adding…';$('addErr').textContent='';try{await api('/api/keys',{method:'POST',body:JSON.stringify(body)});$('key').value='';toast('Key added');await refresh()}catch(e){$('addErr').textContent=e.message}finally{btn.disabled=false;btn.textContent='Add key'}}
-async function act(id,what){const body=what.startsWith('enabled:')?{enabled:what.endsWith('true')}:{cooldownUntil:0};try{await api('/api/keys/'+id,{method:'PATCH',body:JSON.stringify(body)});await refresh();toast('Updated')}catch(e){toast(e.message,true)}}
-function del(btn,id){if(btn.dataset.c==='1'){api('/api/keys/'+id,{method:'DELETE'}).then(()=>{toast('Key removed');refresh()}).catch(e=>toast(e.message,true));return}btn.dataset.c='1';btn.textContent='Confirm';setTimeout(()=>{if(btn.isConnected){btn.dataset.c='0';btn.textContent='Remove'}},2500)}
-async function cacheClear(){try{await api('/api/cache/clear',{method:'POST',body:'{}'});toast('Cache cleared');refresh()}catch(e){toast(e.message,true)}}
-async function cacheToggle(){try{await api('/api/config',{method:'PATCH',body:JSON.stringify({cacheEnabled:!cacheData.enabled})});toast('Cache updated');refresh()}catch(e){toast(e.message,true)}}
-async function cacheApply(){const sec=Number($('cacheTtl').value)||600;try{await api('/api/config',{method:'PATCH',body:JSON.stringify({cacheTtl:sec*1000})});toast('TTL set');refresh()}catch(e){toast(e.message,true)}}
-async function createUser(){const name=$('newName').value.trim();if(!name){toast('Name required',true);return}const body={name,rpmLimit:Number($('newRpm').value)||60,rpdLimit:Number($('newRpd').value)||2000};const pw=$('newPass').value;if(pw)body.password=pw;try{const j=await api('/api/users',{method:'POST',body:JSON.stringify(body)});$('newToken').textContent=j.user.token;$('newTokenBox').style.display='';$('newName').value='';$('newPass').value='';toast('Teammate created');refresh()}catch(e){toast(e.message,true)}}
-async function setUserPass(id){const pw=prompt('New password (at least 8 characters)');if(pw==null)return;try{await api('/api/users/'+id+'/password',{method:'POST',body:JSON.stringify({password:pw})});toast('Password set');refresh()}catch(e){toast(e.message,true)}}
-async function clearUserPass(id){try{await api('/api/users/'+id+'/password',{method:'DELETE'});toast('Password removed');refresh()}catch(e){toast(e.message,true)}}
-async function rotateUser(id){try{const j=await api('/api/users/'+id+'/token',{method:'POST',body:'{}'});$('newToken').textContent=j.token;$('newTokenBox').style.display='';toast('Token rotated');refresh()}catch(e){toast(e.message,true)}}
-async function toggleUser(id,en){try{await api('/api/users/'+id,{method:'PATCH',body:JSON.stringify({enabled:en})});refresh()}catch(e){toast(e.message,true)}}
-function delUser(btn,id){if(btn.dataset.c==='1'){api('/api/users/'+id,{method:'DELETE'}).then(()=>{toast('Teammate removed');refresh()}).catch(e=>toast(e.message,true));return}btn.dataset.c='1';btn.textContent='Confirm';setTimeout(()=>{if(btn.isConnected){btn.dataset.c='0';btn.textContent='Delete'}},2500)}
-let masterKeyVal='';
-function maskKey(k){return k?k.slice(0,6)+'…'+k.slice(-4):'…'}
-async function loadMasterKey(passwordLogin){try{const j=await api('/api/master-key');masterKeyVal=j.key;$('masterKey').textContent=maskKey(j.key);$('masterRotBtn').style.display=j.envLocked?'none':'';$('masterEnvHint').textContent=j.envLocked?'Set by MASTER_API_KEY env · rotate in HF settings':'Rotate to invalidate the old key';}catch(e){}if(passwordLogin!==undefined)$('adminPassHint').textContent=passwordLogin?'Password login is on':'No admin password set'}
-function revealMaster(){if(!masterKeyVal){toast('Not loaded yet',true);return}$('masterKey').textContent=masterKeyVal;toast('Master key revealed')}
-function copyMaster(){if(masterKeyVal)copyText(masterKeyVal);else toast('Not loaded yet',true)}
-let masterArmed=false;
-function rotateMaster(){if(!masterArmed){masterArmed=true;$('masterRotBtn').textContent='Confirm';setTimeout(()=>{if(masterArmed){masterArmed=false;$('masterRotBtn').textContent='Rotate'}},2500);return}masterArmed=false;$('masterRotBtn').textContent='Rotate';api('/api/master-key/rotate',{method:'POST',body:'{}'}).then(j=>{masterKeyVal=j.key;$('masterKey').textContent=j.key;toast('Master key rotated');refresh()}).catch(e=>toast(e.message,true))}
-async function setAdminPass(){const pw=$('adminPass').value;if(!pw){toast('Enter a password',true);return}try{await api('/api/admin/password',{method:'POST',body:JSON.stringify({password:pw})});$('adminPass').value='';toast('Admin password set');refresh()}catch(e){toast(e.message,true)}}
-async function clearAdminPass(){try{await api('/api/admin/password',{method:'DELETE'});toast('Admin password removed');refresh()}catch(e){toast(e.message,true)}}
-let rotArmed=false;function rotate(){if(!rotArmed){rotArmed=true;$('rotBtn').textContent='Confirm';setTimeout(()=>{rotArmed=false;$('rotBtn').textContent='Rotate'},2500);return}rotArmed=false;$('rotBtn').textContent='Rotate';api('/api/token',{method:'POST',body:'{}'}).then(j=>{TOKEN=j.token;sessionStorage.setItem('logic-router-token',j.token);toast('Admin token rotated');refresh()}).catch(e=>toast(e.message,true))}
-function msg(text,who){const d=document.createElement('div');d.className='msg '+who;d.textContent=text;$('chat').appendChild(d);$('chat').scrollTop=$('chat').scrollHeight;return d}
-function clearChat(){$('chat').innerHTML='<div class="msg meta">Ask anything. Your keys stay private.</div>'}
-async function sendChat(){if(streaming)return;const text=$('prompt').value.trim();if(!text)return;$('prompt').value='';$('chatErr').textContent='';msg(text,'user');const out=msg('','bot');const btn=$('sendBtn');btn.disabled=true;btn.textContent='…';streaming=true;try{const r=await fetch(API_BASE+'/v1/chat/completions',{method:'POST',headers:H(),body:JSON.stringify({model:$('model').value,messages:[{role:'user',content:text}],stream:true})});if(!r.ok){const j=await r.json();throw new Error(j.error?.message||'HTTP '+r.status)}const task=r.headers.get('x-logic-router-task');$('taskHint').textContent='Task detected: '+task+' · provider: '+(r.headers.get('x-logic-router-provider')||'pending');const reader=r.body.getReader(),dec=new TextDecoder();let buf='';for(;;){const {done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;while((i=buf.indexOf('\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line.startsWith('data: '))continue;const d=line.slice(6);if(d==='[DONE]')continue;try{const j=JSON.parse(d);const t=j.choices?.[0]?.delta?.content;if(t)out.textContent+=t}catch{}}}if(!out.textContent)out.textContent='No content returned.';refresh()}catch(e){out.textContent='Error: '+e.message;$('chatErr').textContent=e.message}finally{streaming=false;btn.disabled=false;btn.textContent='Send'}}
-if(TOKEN){$('login').style.display='none';refresh()}else{$('login').style.display='grid'}
-setInterval(()=>{if(TOKEN&&!streaming&&!['INPUT','TEXTAREA'].includes(document.activeElement?.tagName))refresh()},5000);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const H=()=>({'Content-Type':'application/json','Authorization':'Bearer '+TOKEN});
+let TOKEN=sessionStorage.getItem('logic-router-token')||'';
+const S={status:null,usage:null,cache:null,config:null,routing:null,models:null,backups:[],metrics:null,billing:null,users:[],masterKey:null,tab:'overview',range:'7d',chat:[],streaming:false,masterRevealed:false,chartUsage:null,chartLatency:null};
+
+function icons(){ if(window.lucide&&lucide.createIcons){ try{lucide.createIcons()}catch(e){} } }
+function toast(msg,tone='info'){ const el=$('toast'); if(!el) return; const dot=tone==='err'?'bg-red-400':tone==='warn'?'bg-amber-400':'bg-emerald-400'; el.innerHTML='<span class="w-1.5 h-1.5 rounded-full '+dot+'"></span><span>'+esc(msg)+'</span>'; el.classList.remove('hidden'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.add('hidden'),2800); }
+async function copyText(t){ try{ await navigator.clipboard.writeText(t); toast('Copied'); }catch(e){ const ta=document.createElement('textarea'); ta.value=t; ta.style.position='fixed'; document.body.appendChild(ta); ta.select(); try{document.execCommand('copy')}catch(x){} ta.remove(); toast('Copied'); } }
+function fmtNum(n){ n=Number(n)||0; return n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?(n/1e3).toFixed(1)+'k':String(n); }
+function fmtMoney(n){ return '$'+(Number(n)||0).toFixed(4); }
+function fmtBytes(n){ n=Number(n)||0; return n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?(n/1024).toFixed(1)+' KB':n+' B'; }
+function fmtTime(t){ return t?String(t).slice(11,19):'—'; }
+function errMsg(data,status){ const e=data&&data.error; if(e&&typeof e==='object') return e.message||('HTTP '+status); return e||('HTTP '+status); }
+async function api(path,opts={}){ const r=await fetch(API_BASE+path,{...opts,headers:{...H(),...(opts.headers||{})}}); let d={}; try{d=await r.json()}catch(e){} if(r.status===401){ logout(true); throw new Error('unauthorized'); } if(!r.ok) throw new Error(errMsg(d,r.status)); return d; }
+async function safe(path,fallback=null){ try{return await api(path)}catch(e){return fallback} }
+
+function setLoginMode(mode){ $('loginModePassword').classList.toggle('active',mode==='password'); $('loginModeToken').classList.toggle('active',mode==='token'); $('loginPasswordForm').classList.toggle('hidden',mode!=='password'); $('loginTokenForm').classList.toggle('hidden',mode!=='token'); }
+function showLogin(msg){ $('login').classList.remove('hidden'); $('loginPassErr').textContent=msg||''; $('loginTokErr').textContent=''; }
+function hideLogin(){ $('login').classList.add('hidden'); }
+async function loginToken(){ const t=$('loginToken').value.trim(); if(!t){$('loginTokErr').textContent='Paste a token';return;} $('loginTokErr').textContent=''; await startSession(t); }
+async function loginPassword(){ const username=$('loginUser').value.trim(),password=$('loginPass').value; if(!username||!password){$('loginPassErr').textContent='Enter username and password';return;} $('loginPassErr').textContent=''; try{ const r=await fetch(API_BASE+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})}); const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(errMsg(d,r.status)); await startSession(d.token); }catch(e){ $('loginPassErr').textContent=e.message; } }
+async function startSession(token){ TOKEN=token; sessionStorage.setItem('logic-router-token',token); hideLogin(); await refreshAll(true); }
+function logout(expired){ TOKEN=''; sessionStorage.removeItem('logic-router-token'); S.status=null; S.chat=[]; $('loginPass').value=''; $('loginToken').value=''; setLoginMode('password'); showLogin(expired?'Session expired. Sign in again.':''); }
+
+async function refreshAll(silent=false){
+  if(!TOKEN) return;
+  try{
+    const st=await api('/api/status'); S.status=st;
+    const [usage,cache,config,routing,models,backup]=await Promise.all([safe('/api/usage'),safe('/api/cache'),safe('/api/config'),safe('/api/routing'),safe('/api/models'),safe('/api/backup',{backups:[]})]);
+    S.usage=usage; S.cache=cache; S.config=config; S.routing=routing; S.models=models; S.backups=(backup&&backup.backups)||[];
+    if(st.identity.admin){
+      const [users,billing,master,metrics]=await Promise.all([safe('/api/users',{users:[]}),safe('/api/billing'),safe('/api/master-key'),safe('/api/metrics')]);
+      S.users=(users&&users.users)||[]; S.billing=billing; S.masterKey=master; S.metrics=metrics;
+    }
+    updateChrome(); renderAll();
+    if(S.tab==='overview' && (!silent || !S.chartUsage)) renderCharts();
+    if(!silent) toast('Synced');
+  }catch(e){ if(e.message!=='unauthorized') toast(e.message,'err'); }
+}
+function updateChrome(){
+  const st=S.status; if(!st) return;
+  const name=st.identity.name||'user';
+  $('identityName').textContent=name;
+  $('identityRole').textContent=st.identity.admin?'administrator':'teammate';
+  $('identityInitial').textContent=name.slice(0,1).toUpperCase();
+  $('nodeUrl').textContent=st.endpoint?st.endpoint.replace(/\/v1$/,''):'—';
+  $('nodeRole').textContent=st.identity.admin?'admin':'user';
+  $('endpointText').textContent=st.endpoint||'—';
+  $('navAdmin').classList.toggle('hidden',!st.identity.admin);
+  $('adminOnly').classList.toggle('hidden',!st.identity.admin);
+  $('adminDenied').classList.toggle('hidden',!!st.identity.admin);
+  document.querySelectorAll('.adminOnlyInline').forEach(el=>el.classList.toggle('hidden',!st.identity.admin));
+  $('navLogCount').textContent=(st.log||[]).length;
+  $('navAlertDot').classList.toggle('hidden',!(st.alerts||[]).length);
+  $('playgroundIdentity').textContent='Signed in as '+name+' · '+(st.identity.admin?'admin':'user')+' · '+(st.quota?st.quota.rpmLimit+' RPM':'no personal quota');
+  renderPlaygroundModels();
+}
+function switchTab(tab){
+  S.tab=tab;
+  document.querySelectorAll('.tab-panel').forEach(p=>p.classList.toggle('hidden',p.id!=='tab-'+tab));
+  const names={overview:'Overview',playground:'Playground',keys:'Providers & Keys',routing:'Routing & Stacks',logs:'Request Logs',config:'Cache & Config',admin:'Admin'};
+  $('topBreadcrumb').textContent=names[tab]||tab;
+  document.querySelectorAll('.nav-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+  document.querySelectorAll('.mnav-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+  $('rangeBtns').classList.toggle('hidden',tab!=='overview');
+  renderAll();
+  if(tab==='overview') renderCharts();
+  closeSidebar();
+}
+function openSidebar(){ $('sidebar').classList.remove('-translate-x-full'); $('sidebarBackdrop').classList.remove('hidden'); }
+function closeSidebar(){ $('sidebar').classList.add('-translate-x-full'); $('sidebarBackdrop').classList.add('hidden'); }
+function setRange(r){ S.range=r; document.querySelectorAll('.range-btn').forEach(b=>b.classList.toggle('active',b.dataset.range===r)); renderOverview(); renderCharts(); }
+function renderAll(){ if(!S.status) return; renderOverview(); renderKeys(); renderRouting(); renderLogs(); renderConfig(); renderAdmin(); renderChat(); updateCurl(); }
+function providerName(k){ const c=S.status&&S.status.catalog&&S.status.catalog[k.provider]; if(c) return c.name; if(k.provider==='custom') return k.label||'Custom'; return k.provider||'—'; }
+function statusPill(kind){ if(kind==='ok') return 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'; if(kind==='fail') return 'text-red-400 bg-red-500/10 border-red-500/20'; if(kind==='login'||kind==='user-added'||kind==='user-password-set') return 'text-blue-400 bg-blue-500/10 border-blue-500/20'; return 'text-zinc-400 bg-white/[0.04] border-white/[0.08]'; }
+function avgLatency(keys){ const vals=(keys||[]).map(k=>Number(k.latency)||0).filter(v=>v>0); return vals.length?Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):0; }
+
+function renderOverview(){
+  const st=S.status; if(!st) return;
+  const u=S.usage||{totals:{}}, c=S.cache||{}, totals=u.totals||{};
+  const keys=st.keys||[];
+  const healthy=keys.filter(k=>k.enabled!==false&&k.breaker==='closed'&&!(k.cooling>0)).length;
+  const open=keys.filter(k=>k.breaker==='open').length;
+  const lat=(S.metrics&&S.metrics.latency&&S.metrics.latency.p50)||avgLatency(keys);
+  $('kpiRequests').textContent=fmtNum(totals.requests||0);
+  $('kpiCacheHit').textContent=(Number(c.hitRate)||0).toFixed(1)+'%';
+  $('kpiLatency').textContent=lat?lat+' ms':'—';
+  $('kpiHealth').textContent=healthy+' / '+keys.length;
+  $('kpiStrategy').textContent=(S.routing&&S.routing.strategy)||'auto';
+  $('kpiOpen').textContent=open+' open';
+  $('kpiOpen').className='mono text-[10px] px-1.5 py-0.5 rounded border '+(open?'bg-amber-500/10 text-amber-400 border-amber-500/20':'bg-emerald-500/10 text-emerald-400 border-emerald-500/20');
+  const todayKey=new Date().toISOString().slice(0,10);
+  const todayBucket=(u.days||[]).find(d=>d.day===todayKey)||{};
+  $('kpiTokens').textContent=fmtNum((todayBucket.tokensIn||0)+(todayBucket.tokensOut||0));
+  $('kpiSaved').textContent=fmtMoney(todayBucket.estSaved||0)+' saved';
+  const alerts=(st.alerts||[]).slice(0,5);
+  $('alertCountBadge').textContent=alerts.length+' active';
+  $('overviewAlerts').innerHTML=alerts.length?alerts.map(a=>{const err=/fail|invalid|open/.test(a.type||'');return '<div class="p-3 rounded-lg bg-[#09090B] border hairline flex items-start gap-2.5"><span class="mt-1 w-1.5 h-1.5 rounded-full shrink-0 '+(err?'bg-red-400':'bg-amber-400')+'"></span><div><div class="text-xs font-medium text-zinc-200">'+esc(a.type||'alert')+'</div><div class="text-[11px] text-zinc-500 mt-0.5">'+esc(a.message||'')+'</div></div></div>'}).join(''):'<div class="p-3 rounded-lg bg-[#09090B] border hairline text-[11px] text-zinc-500">No active alerts. Everything looks healthy.</div>';
+  const logs=(st.log||[]).slice(0,6);
+  $('overviewRecent').innerHTML=logs.length?logs.map(l=>'<tr class="hover:bg-white/[0.02]"><td class="py-2.5 pr-3 text-zinc-500">'+fmtTime(l.t)+'</td><td class="py-2.5 pr-3"><span class="px-1.5 py-0.5 rounded border text-[10px] '+statusPill(l.kind)+'">'+esc(l.kind||'—')+'</span></td><td class="py-2.5 pr-3 text-zinc-200">'+esc(l.task||'—')+'</td><td class="py-2.5 pr-3 text-zinc-400">'+esc(l.model||'—')+'</td><td class="py-2.5 pr-3 text-zinc-300">'+esc(l.provider||'—')+'</td><td class="py-2.5 text-right text-zinc-500">'+esc(l.ownerId||'admin')+'</td></tr>').join(''):'<tr><td colspan="6" class="py-8 text-center text-zinc-500">No requests yet.</td></tr>';
+}
+
+function renderCharts(){
+  if(!window.Chart) return;
+  const days=((S.usage&&S.usage.days)||[]).slice().sort((a,b)=>String(a.day).localeCompare(String(b.day)));
+  let series=days;
+  if(S.range==='24h'){ const now=new Date().toISOString().slice(0,10); series=days.filter(d=>d.day===now); if(!series.length&&days.length) series=[days[days.length-1]]; }
+  else if(S.range==='7d') series=days.slice(-7);
+  else if(S.range==='30d') series=days.slice(-30);
+  const labels=series.map(d=>String(d.day).slice(5));
+  const total=series.map(d=>d.requests||0);
+  const cached=series.map(d=>d.cached||0);
+  const uc=$('usageChart');
+  if(uc){ if(S.chartUsage) S.chartUsage.destroy(); const g=uc.getContext('2d'); const gw=g.createLinearGradient(0,0,0,240); gw.addColorStop(0,'rgba(250,250,250,.16)'); gw.addColorStop(1,'rgba(250,250,250,0)'); const gg=g.createLinearGradient(0,0,0,240); gg.addColorStop(0,'rgba(16,185,129,.2)'); gg.addColorStop(1,'rgba(16,185,129,0)'); S.chartUsage=new Chart(g,{type:'line',data:{labels:labels.length?labels:['—'],datasets:[{label:'Total',data:total.length?total:[0],borderColor:'#FAFAFA',backgroundColor:gw,borderWidth:1.75,tension:.38,fill:true,pointRadius:2.5,pointBackgroundColor:'#FAFAFA'},{label:'Cached',data:cached.length?cached:[0],borderColor:'#10B981',backgroundColor:gg,borderWidth:1.5,tension:.38,fill:true,pointRadius:2,pointBackgroundColor:'#10B981'}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{ticks:{color:'#71717A',font:{size:11}},grid:{color:'rgba(255,255,255,.04)'}},y:{ticks:{color:'#71717A',font:{size:11}},grid:{color:'rgba(255,255,255,.04)'}}}}}); }
+  const groups={};
+  for(const k of (S.status&&S.status.keys)||[]){ const n=providerName(k); const v=Number(k.latency)||0; (groups[n]=groups[n]||[]).push(v); }
+  const rows=Object.entries(groups).map(([name,arr])=>({name,lat:Math.round(arr.reduce((a,b)=>a+b,0)/arr.length)})).sort((a,b)=>a.lat-b.lat).slice(0,8);
+  const lc=$('latencyChart');
+  if(lc){ if(S.chartLatency) S.chartLatency.destroy(); S.chartLatency=new Chart(lc.getContext('2d'),{type:'bar',data:{labels:rows.length?rows.map(r=>r.name):['no keys'],datasets:[{data:rows.length?rows.map(r=>r.lat):[0],backgroundColor:rows.length?rows.map(r=>r.lat>800?'rgba(239,68,68,.7)':'rgba(250,250,250,.85)'):['rgba(250,250,250,.3)'],borderRadius:4,barThickness:7}]},options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,onClick:()=>switchTab('keys'),plugins:{legend:{display:false}},scales:{x:{ticks:{color:'#71717A',font:{size:11}},grid:{color:'rgba(255,255,255,.04)'}},y:{ticks:{color:'#D4D4D8',font:{size:11}},grid:{display:false}}}}}); }
+}
+
+function renderKeys(){
+  const st=S.status; if(!st) return;
+  const all=st.keys||[];
+  const f=$('keyFilter')?$('keyFilter').value:'all';
+  let keys=all;
+  if(f==='healthy') keys=all.filter(k=>k.enabled!==false&&k.breaker==='closed'&&!(k.cooling>0));
+  if(f==='cooling') keys=all.filter(k=>k.cooling>0||k.breaker==='open');
+  if(f==='paused') keys=all.filter(k=>k.enabled===false);
+  if(f==='paid') keys=all.filter(k=>k.tier==='paid');
+  $('keysCount').textContent=all.length;
+  $('keysHealthy').textContent=all.filter(k=>k.enabled!==false&&k.breaker==='closed'&&!(k.cooling>0)).length;
+  const paid=all.filter(k=>k.tier==='paid').length; $('keysTiers').textContent=paid+' / '+(all.length-paid);
+  const admin=st.identity.admin;
+  $('keysBody').innerHTML=keys.length?keys.map(k=>{
+    const name=providerName(k);
+    const sub=k.provider==='custom'?[(k.baseUrl||''),(k.models&&k.models.length?'model '+k.models[0]:'')].filter(Boolean).join(' · '):(k.label||'');
+    const cooling=k.cooling>0;
+    const breaker=cooling?'<span class="text-amber-400">cooling '+Math.ceil(k.cooling/1000)+'s</span>':(k.breaker==='open'?'<span class="text-red-400">open</span>':'<span class="text-emerald-400">closed</span>');
+    const pct=Math.min(100,Math.round(((k.rpd||0)/Math.max(1,k.rpdLimit||k.rpd||1))*100));
+    return '<tr class="hover:bg-white/[0.02] align-top"><td class="py-3 px-4"><div class="font-medium text-zinc-100">'+esc(name)+'</div><div class="text-[11px] text-zinc-500 mono">'+esc(k.masked||'')+(sub?' · '+esc(sub):'')+(admin?' · '+esc(k.ownerId||'admin'):'')+'</div></td><td class="py-3 px-4 mono text-[11px]">'+breaker+'</td><td class="py-3 px-4 mono text-zinc-400">'+(k.rpm||0)+'/'+(k.rpmLimit||'∞')+'</td><td class="py-3 px-4"><div class="flex items-center gap-2"><div class="w-20 h-1.5 bg-zinc-800 rounded-full overflow-hidden"><div class="h-full '+(pct>=80?'bg-amber-400':'bg-zinc-200')+'" style="width:'+pct+'%"></div></div><span class="mono text-[11px] text-zinc-400">'+(k.rpd||0)+'/'+(k.rpdLimit||'∞')+'</span></div></td><td class="py-3 px-4 mono text-zinc-300">'+(k.latency?k.latency+' ms':'—')+'</td><td class="py-3 px-4"><span class="mono text-[11px] px-2 py-0.5 rounded border hairline '+(k.tier==='paid'?'text-blue-400 bg-blue-500/10 border-blue-500/20':'text-zinc-300 bg-white/[0.04]')+'">'+esc(k.tier||'free')+'</span>'+(k.backup?'<span class="ml-1 mono text-[10px] text-amber-400">backup</span>':'')+'</td><td class="py-3 px-4 text-right whitespace-nowrap"><button data-key-act="toggle" data-id="'+k.id+'" data-enabled="'+(k.enabled!==false?1:0)+'" class="mono text-[11px] px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300">'+(k.enabled!==false?'Pause':'Enable')+'</button>'+(cooling?'<button data-key-act="cooldown" data-id="'+k.id+'" class="ml-1 mono text-[11px] px-2 py-1 rounded bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25">Clear</button>':'')+(admin&&k.provider==='custom'?'<button data-key-act="edit" data-id="'+k.id+'" class="ml-1 mono text-[11px] px-2 py-1 rounded bg-white/[0.05] text-zinc-300 hover:text-white">Edit</button>':'')+(admin?'<button data-key-act="backup" data-id="'+k.id+'" data-backup="'+(k.backup?1:0)+'" class="ml-1 mono text-[11px] px-2 py-1 rounded bg-white/[0.05] text-zinc-300 hover:text-white">'+(k.backup?'Primary':'Backup')+'</button>':'')+'<button data-key-act="remove" data-id="'+k.id+'" class="ml-1 mono text-[11px] px-2 py-1 rounded bg-red-500/10 text-red-400 hover:bg-red-500/20">Remove</button></td></tr>';
+  }).join(''):'<tr><td colspan="7" class="py-10 text-center text-zinc-500">No keys match this filter. Add one to join the pool.</td></tr>';
+}
+
+function renderRouting(){
+  const st=S.status; if(!st) return;
+  const r=S.routing||{strategy:'auto',chain:[]};
+  document.querySelectorAll('.strat-btn').forEach(b=>b.classList.toggle('active',b.dataset.strategy===r.strategy));
+  const readonly=!st.identity.admin;
+  $('routingReadonly').classList.toggle('hidden',!readonly);
+  document.querySelectorAll('.adminOnlyInline').forEach(el=>el.classList.toggle('hidden',readonly));
+  const chain=Array.isArray(r.chain)?r.chain:[];
+  $('chainList').innerHTML=chain.length?chain.map((id,idx)=>{const c=st.catalog&&st.catalog[id];return '<div class="flex items-center justify-between bg-[#09090B] border hairline rounded-lg px-3 py-2 text-xs"><div class="flex items-center gap-2.5"><span class="mono text-zinc-500 text-[11px]">'+String(idx+1).padStart(2,'0')+'</span><span class="font-medium text-zinc-200">'+esc(c?c.name:id)+'</span></div>'+(readonly?'':'<div class="flex items-center gap-1"><button onclick="moveChain('+idx+',-1)" class="px-1.5 py-0.5 text-zinc-400 hover:text-white" '+(idx===0?'disabled':'')+'>&uarr;</button><button onclick="moveChain('+idx+',1)" class="px-1.5 py-0.5 text-zinc-400 hover:text-white" '+(idx===chain.length-1?'disabled':'')+'>&darr;</button><button onclick="removeChain('+idx+')" class="px-1.5 py-0.5 text-red-400 hover:text-red-300">&times;</button></div>')+'</div>'}).join(''):'<div class="bg-[#09090B] border hairline rounded-lg px-3 py-2 text-xs text-zinc-500">No preferred chain. Auto scoring decides.</div>';
+  const sel=$('chainAddSelect');
+  if(sel&&!readonly){ const opts=Object.entries(st.catalog||{}).filter(([id])=>!chain.includes(id)); sel.innerHTML=opts.length?opts.map(([id,c])=>'<option value="'+esc(id)+'">'+esc(c.name)+'</option>').join(''):'<option value="">No providers left</option>'; }
+  const aliases=(S.models&&S.models.aliases)||{};
+  $('aliasList').innerHTML=Object.entries(aliases).length?Object.entries(aliases).map(([id,target])=>'<div class="py-2.5 flex items-center justify-between text-xs"><div><div class="mono font-medium text-zinc-100">'+esc(id)+'</div><div class="text-[11px] text-zinc-500">'+esc(target||'classifier / auto pool')+'</div></div><span class="mono text-[11px] px-2 py-0.5 rounded border hairline '+(target?'text-zinc-300 bg-white/[0.04]':'text-emerald-400 bg-emerald-500/10 border-emerald-500/20')+'">'+(target?'mapped':'auto')+'</span></div>').join(''):'<div class="py-2 text-[11px] text-zinc-500">No aliases returned.</div>';
+}
+
+function renderLogs(){
+  const st=S.status; if(!st) return;
+  const kind=$('logKindFilter').value;
+  let logs=st.log||[];
+  const tasks=[...new Set(logs.map(l=>l.task).filter(Boolean))];
+  const tf=$('logTaskFilter'), cur=tf.value;
+  tf.innerHTML='<option value="all">All tasks</option>'+tasks.map(t=>'<option value="'+esc(t)+'">'+esc(t)+'</option>').join('');
+  tf.value=tasks.includes(cur)?cur:'all';
+  const useTask=tf.value;
+  logs=logs.filter(l=>{ if(kind==='ok'&&l.kind!=='ok')return false; if(kind==='fail'&&l.kind!=='fail')return false; if(kind==='auth'&&(l.kind==='ok'||l.kind==='fail'))return false; if(useTask!=='all'&&l.task!==useTask)return false; return true; });
+  $('logCount').textContent=logs.length;
+  $('logsBody').innerHTML=logs.length?logs.map(l=>'<tr class="hover:bg-white/[0.02]"><td class="py-2.5 px-4 text-zinc-500">'+fmtTime(l.t)+'</td><td class="py-2.5 px-4"><span class="px-1.5 py-0.5 rounded border text-[10px] '+statusPill(l.kind)+'">'+esc(l.kind||'—')+(l.status?' '+l.status:'')+'</span></td><td class="py-2.5 px-4 text-zinc-200">'+esc(l.task||'—')+'</td><td class="py-2.5 px-4 text-zinc-400">'+esc(l.model||'—')+'</td><td class="py-2.5 px-4 text-zinc-300">'+esc(l.provider||'—')+'</td><td class="py-2.5 px-4 text-zinc-500">'+esc(l.ownerId||'admin')+'</td><td class="py-2.5 px-4 text-right text-zinc-400">'+(l.stream?'yes':'no')+'</td></tr>').join(''):'<tr><td colspan="7" class="py-10 text-center text-zinc-500">No matching logs.</td></tr>';
+}
+var masterFullKey='';
+function renderConfig(){
+  const cfg=S.config||{};
+  if(!S.config) return;
+  const fields=[['cacheEnabled','Cache enabled','checkbox'],['cacheTtl','Cache TTL (ms)','number'],['cacheMax','Cache max entries','number'],['maxInflight','Max in-flight','number'],['keyInflight','Per-key in-flight','number'],['retries','Max retries','number'],['breakerThreshold','Breaker threshold','number']];
+  const ro=S.status&&S.status.identity&&!S.status.identity.admin?' disabled':'';
+  $('configFields').innerHTML=fields.map(([k,label,type])=> type==='checkbox'
+    ? '<label class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#09090B] border hairline"><span class="text-[11px] mono text-zinc-400">'+label+'</span><input id="cfg-'+k+'" type="checkbox" '+(cfg[k]?'checked':'')+' class="rounded bg-[#09090B] border-zinc-700"'+ro+'></label>'
+    : '<div><label class="block text-[11px] mono text-zinc-400 mb-1">'+label+'</label><input id="cfg-'+k+'" type="number" value="'+(Number(cfg[k])||0)+'" class="w-full bg-[#09090B] border hairline rounded-lg px-3 py-1.5 text-xs text-white mono focus:outline-none focus:border-zinc-500"'+ro+'></div>'
+  ).join('');
+  const c=S.cache||{};
+  const pct=Math.min(100,Math.round(((c.entries||0)/Math.max(1,c.max||1))*100));
+  $('cacheDetail').textContent=(c.entries||0)+' / '+(c.max||0)+' entries · '+Math.round((c.ttl||0)/60000)+'m TTL · '+(c.hitRate||0)+'% hit';
+  $('cacheBar').style.width=pct+'%';
+  $('cacheStats').innerHTML=[['Hits',c.hits||0],['Misses',c.misses||0],['Saved',fmtNum(c.savedTokens||0)]].map(([l,v])=>'<div class="p-2 rounded-lg bg-[#09090B] border hairline"><div class="text-[10px] text-zinc-500">'+l+'</div><div class="mono text-xs text-zinc-200">'+v+'</div></div>').join('');
+  $('backupsList').innerHTML=(S.backups||[]).length?S.backups.map(b=>'<div class="flex items-center justify-between p-2.5 rounded-lg bg-[#09090B] border hairline text-xs"><div><div class="mono text-zinc-200">'+esc(b.id)+'</div><div class="text-[11px] text-zinc-500">'+esc(String(b.t||'').slice(0,16).replace('T',' '))+' · '+esc(b.reason||'')+' · '+fmtBytes(b.size||0)+'</div></div><button data-restore="'+esc(b.id)+'" class="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 text-[11px]">Restore</button></div>').join(''):'<div class="text-[11px] text-zinc-500">No backups yet.</div>';
+}
+async function saveConfig(){
+  if(!S.config){ toast('Config not loaded','err'); return; }
+  $('configErr').textContent='';
+  const body={cacheEnabled:$('cfg-cacheEnabled').checked,cacheTtl:Number($('cfg-cacheTtl').value),cacheMax:Number($('cfg-cacheMax').value),maxInflight:Number($('cfg-maxInflight').value),keyInflight:Number($('cfg-keyInflight').value),retries:Number($('cfg-retries').value),breakerThreshold:Number($('cfg-breakerThreshold').value)};
+  try{ await api('/api/config',{method:'PATCH',body:JSON.stringify(body)}); toast('Config applied'); await refreshAll(true); }catch(e){ $('configErr').textContent=e.message; toast(e.message,'err'); }
+}
+async function flushCache(){ try{ await api('/api/cache/clear',{method:'POST',body:'{}'}); toast('Cache flushed'); await refreshAll(true); }catch(e){ toast(e.message,'err'); } }
+async function createBackup(){ try{ await api('/api/backup',{method:'POST',body:'{}'}); toast('Snapshot created'); await refreshAll(true); }catch(e){ toast(e.message,'err'); } }
+
+function renderAdmin(){
+  const st=S.status; if(!st||!st.identity.admin) return;
+  const users=S.users||[];
+  $('userCount').textContent=users.length;
+  $('usersBody').innerHTML=users.length?users.map(u=>'<tr class="align-top"><td class="py-3 px-4"><div class="font-medium text-zinc-100">'+esc(u.name)+'</div><div class="text-[11px] text-zinc-500 mono">'+esc(u.id)+'</div></td><td class="py-3 px-4"><code class="mono text-[11px] text-zinc-300">'+esc(u.token)+'</code></td><td class="py-3 px-4 mono text-zinc-400">'+u.rpmLimit+' / '+u.rpdLimit+'</td><td class="py-3 px-4 mono text-zinc-300">'+(u.usedDay||0)+'</td><td class="py-3 px-4"><span class="mono text-[11px] px-2 py-0.5 rounded border '+(u.password?'text-emerald-400 bg-emerald-500/10 border-emerald-500/20':'text-zinc-500 border-white/[0.08]')+'">'+(u.password?'set':'none')+'</span></td><td class="py-3 px-4 text-right whitespace-nowrap"><button data-user-act="copy" data-token="'+esc(u.token)+'" class="mono text-[11px] px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300">Copy</button><button data-user-act="rotate" data-id="'+u.id+'" class="ml-1 mono text-[11px] px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] text-zinc-300">Rotate</button><button data-user-act="toggle" data-id="'+u.id+'" data-enabled="'+(u.enabled!==false?1:0)+'" class="ml-1 mono text-[11px] px-2 py-1 rounded bg-white/[0.05] text-zinc-300">'+(u.enabled!==false?'Pause':'Enable')+'</button><button data-user-act="pass" data-id="'+u.id+'" class="ml-1 mono text-[11px] px-2 py-1 rounded bg-white/[0.05] text-zinc-300">'+(u.password?'Password':'Set pass')+'</button>'+(u.password?'<button data-user-act="clearpass" data-id="'+u.id+'" class="ml-1 mono text-[11px] px-2 py-1 rounded text-amber-400 hover:bg-amber-500/10">Clear</button>':'')+'<button data-user-act="delete" data-id="'+u.id+'" class="ml-1 mono text-[11px] px-2 py-1 rounded bg-red-500/10 text-red-400 hover:bg-red-500/20">Delete</button></td></tr>').join(''):'<tr><td colspan="6" class="py-8 text-center text-zinc-500">No teammates yet.</td></tr>';
+  const mk=S.masterKey||{key:'',envLocked:false};
+  masterFullKey=mk.key||'';
+  $('masterKeyVal').textContent=S.masterRevealed?(mk.key||'—'):(mk.key?mk.key.slice(0,6)+'…'+mk.key.slice(-4):'—');
+  $('masterKeyHint').textContent=mk.envLocked?'Pinned by MASTER_API_KEY env':'Stored in router state · rotates immediately';
+  $('rotateMasterBtn').classList.toggle('hidden',!!mk.envLocked);
+  $('adminPassHint').textContent=st.passwordLogin?'Password login is on':'No admin password set';
+  const b=S.billing;
+  if(b){ $('billingTotal').textContent=fmtMoney((b.total&&b.total.estCost)||0); $('billingBody').innerHTML=(b.users||[]).length?b.users.map(u=>'<tr><td class="py-2.5 px-4 text-zinc-200">'+esc(u.name)+'</td><td class="py-2.5 px-4 text-right text-zinc-400">'+(u.requests||0)+'</td><td class="py-2.5 px-4 text-right text-zinc-400">'+fmtNum((u.tokensIn||0)+(u.tokensOut||0))+'</td><td class="py-2.5 px-4 text-right text-zinc-300">'+fmtMoney(u.estCost||0)+'</td></tr>').join(''):'<tr><td colspan="4" class="py-8 text-center text-zinc-500">No paid usage yet.</td></tr>'; }
+}
+async function createUser(){
+  const name=$('userName').value.trim(); if(!name){ toast('Name required','err'); return; }
+  const body={name,rpmLimit:Number($('userRpm').value)||60,rpdLimit:Number($('userRpd').value)||2000};
+  const pw=$('userPass').value; if(pw) body.password=pw;
+  try{ const j=await api('/api/users',{method:'POST',body:JSON.stringify(body)}); $('userName').value=''; $('userPass').value=''; toast('Created · token '+j.user.token); await refreshAll(true); }catch(e){ toast(e.message,'err'); }
+}
+function revealMasterKey(){ S.masterRevealed=!S.masterRevealed; renderAdmin(); }
+async function rotateMasterKey(){ if(!confirm('Rotate the master API key? The old key stops working immediately.')) return; try{ const j=await api('/api/master-key/rotate',{method:'POST',body:'{}'}); S.masterKey=j; S.masterRevealed=true; toast('Master key rotated'); renderAdmin(); }catch(e){ toast(e.message,'err'); } }
+async function setAdminPassword(){ const pw=$('adminPassInput').value; if(pw.length<8){ toast('Password must be at least 8 characters','err'); return; } try{ await api('/api/admin/password',{method:'POST',body:JSON.stringify({password:pw})}); $('adminPassInput').value=''; toast('Admin password set'); await refreshAll(true); }catch(e){ toast(e.message,'err'); } }
+async function clearAdminPassword(){ if(!confirm('Remove the admin password? Token login still works.')) return; try{ await api('/api/admin/password',{method:'DELETE'}); toast('Admin password removed'); await refreshAll(true); }catch(e){ toast(e.message,'err'); } }
+async function patchJson(path,body){ return api(path,{method:'PATCH',body:JSON.stringify(body)}); }
+async function setStrategy(s){ try{ await patchJson('/api/routing',{strategy:s}); toast('Strategy: '+s); await refreshAll(true); }catch(e){ toast(e.message,'err'); } }
+async function moveChain(idx,dir){ const chain=[...((S.routing&&S.routing.chain)||[])]; const t=idx+dir; if(t<0||t>=chain.length) return; [chain[idx],chain[t]]=[chain[t],chain[idx]]; try{ await patchJson('/api/routing',{chain}); await refreshAll(true); }catch(e){ toast(e.message,'err'); } }
+async function removeChain(idx){ const chain=[...((S.routing&&S.routing.chain)||[])]; chain.splice(idx,1); try{ await patchJson('/api/routing',{chain}); await refreshAll(true); }catch(e){ toast(e.message,'err'); } }
+async function addChainProvider(){ const sel=$('chainAddSelect'); if(!sel||!sel.value) return; const chain=[...((S.routing&&S.routing.chain)||[]),sel.value]; try{ await patchJson('/api/routing',{chain}); await refreshAll(true); }catch(e){ toast(e.message,'err'); } }
+
+function openAddKey(){
+  const st=S.status; if(!st) return;
+  const catalog=st.catalog||{};
+  $('newKeyProvider').innerHTML=Object.entries(catalog).map(([id,c])=>'<option value="'+esc(id)+'">'+esc(c.name)+'</option>').join('')+'<option value="custom">Custom URL</option>';
+  $('newKeyLabel').value=''; $('newKeyValue').value=''; $('newKeyBaseUrl').value=''; $('newKeyModel').value=''; $('addKeyErr').textContent='';
+  $('newKeyRpm').value=''; $('newKeyRpd').value=''; $('newKeyBackup').checked=false;
+  $('adminKeyFields').classList.toggle('hidden',!st.identity.admin);
+  if(st.identity.admin){ $('newKeyOwner').innerHTML='<option value="admin">admin</option>'+(S.users||[]).map(u=>'<option value="'+esc(u.id)+'">'+esc(u.name)+'</option>').join(''); }
+  toggleCustomFields();
+  $('addKeyModal').classList.remove('hidden');
+  icons();
+}
+function closeAddKey(){ $('addKeyModal').classList.add('hidden'); }
+function toggleCustomFields(){
+  const p=$('newKeyProvider').value;
+  const custom=p==='custom';
+  $('customFields').classList.toggle('hidden',!custom);
+  const c=S.status&&S.status.catalog&&S.status.catalog[p];
+  $('providerHint').textContent=c?('Get a key: '+(c.keyHint||'provider')+(c.rpm?' · '+c.rpm+' RPM':'')+(c.rpd?' · '+c.rpd+'/day':'')):(custom?'Any OpenAI-compatible /chat/completions endpoint.':'—');
+}
+async function submitAddKey(ev){
+  ev.preventDefault();
+  const st=S.status; const provider=$('newKeyProvider').value;
+  const body={provider,key:$('newKeyValue').value.trim()};
+  if(!body.key){ $('addKeyErr').textContent='API key required'; return; }
+  const label=$('newKeyLabel').value.trim(); if(label) body.label=label;
+  if(provider==='custom'){
+    const base=$('newKeyBaseUrl').value.trim(), model=$('newKeyModel').value.trim();
+    if(!base||!model){ $('addKeyErr').textContent='Base URL and model are required for custom providers'; return; }
+    body.baseUrl=base; body.model=model;
+  }
+  if(st.identity.admin){
+    body.ownerId=$('newKeyOwner').value||'admin';
+    body.tier=$('newKeyTier').value;
+    body.backup=$('newKeyBackup').checked;
+    const rpm=Number($('newKeyRpm').value), rpd=Number($('newKeyRpd').value);
+    if(rpm>0) body.rpmLimit=rpm;
+    if(rpd>0) body.rpdLimit=rpd;
+  }
+  try{ await api('/api/keys',{method:'POST',body:JSON.stringify(body)}); closeAddKey(); toast('Key added'); await refreshAll(true); switchTab('keys'); }catch(e){ $('addKeyErr').textContent=e.message; }
+}
+
+function renderPlaygroundModels(){
+  const st=S.status; if(!st) return;
+  const sel=$('simModel'); if(!sel) return;
+  const aliases=(S.models&&S.models.aliases)||{auto:null,fast:null,smart:null,coder:null,free:null};
+  const ids=['auto','paid'];
+  if(st.identity.admin) for(const id of Object.keys(aliases)) if(id!=='auto'&&!ids.includes(id)) ids.push(id);
+  const cur=sel.value;
+  sel.innerHTML=ids.map(id=>'<option value="'+esc(id)+'">'+esc(id)+'</option>').join('');
+  sel.value=ids.includes(cur)?cur:'auto';
+}
+function renderChat(){
+  const box=$('chatLog'); if(!box) return;
+  if(!S.chat.length){ box.innerHTML='<div class="m-auto text-center text-[11px] text-zinc-500">Ask anything. Your keys stay private.</div>'; return; }
+  box.innerHTML=S.chat.map(m=>{ const user=m.role==='user'; return '<div class="max-w-[88%] px-3 py-2 rounded-xl text-[13px] whitespace-pre-wrap break-words '+(user?'ml-auto bg-white text-black':'mr-auto bg-[#151519] border hairline text-zinc-200')+(m.error?' !bg-red-500/10 !text-red-300 border-red-500/20':'')+'">'+esc(m.content)+'</div>'; }).join('');
+  box.scrollTop=box.scrollHeight;
+}
+function updateCurl(){
+  const ep=(S.status&&S.status.endpoint)||'https://your-router/v1';
+  const model=$('simModel')?$('simModel').value:'auto';
+  const prompt=(($('simPrompt')&&$('simPrompt').value.trim())||'Hello').replace(/\\/g,'\\\\').replace(/"/g,'\\"').slice(0,120);
+  if($('simCurl')) $('simCurl').textContent='curl -s '+ep+'/chat/completions \\\n  -H "Authorization: Bearer $LOGIC_ROUTER_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"model":"'+model+'","messages":[{"role":"user","content":"'+prompt+'"}]}\'';
+}
+function setSendBusy(b){ const btn=$('sendBtn'); if(!btn) return; btn.disabled=b; btn.classList.toggle('opacity-50',b); const s=btn.querySelector('span'); if(s) s.textContent=b?'Sending…':'Send'; }
+async function sendMessage(){
+  if(S.streaming) return;
+  const text=$('simPrompt').value.trim(); if(!text) return;
+  $('simPrompt').value=''; $('chatErr').textContent='';
+  S.chat.push({role:'user',content:text}); renderChat(); updateCurl();
+  const messages=[];
+  const sys=$('simSystem').value.trim(); if(sys) messages.push({role:'system',content:sys});
+  for(const m of S.chat) if(!m.error) messages.push({role:m.role,content:m.content});
+  const model=$('simModel').value||'auto';
+  S.streaming=true; setSendBusy(true);
+  const started=Date.now();
+  try{
+    const r=await fetch(API_BASE+'/v1/chat/completions',{method:'POST',headers:H(),body:JSON.stringify({model,messages,stream:true})});
+    if(!r.ok){ let d={}; try{d=await r.json()}catch(e){} throw new Error(errMsg(d,r.status)); }
+    const task=r.headers.get('x-logic-router-task')||'—';
+    const provider=r.headers.get('x-logic-router-provider')||'pending';
+    const last={role:'assistant',content:''}; S.chat.push(last); renderChat();
+    const reader=r.body.getReader(), dec=new TextDecoder(); let buf='';
+    for(;;){
+      const {done,value}=await reader.read(); if(done) break;
+      buf+=dec.decode(value,{stream:true});
+      let i;
+      while((i=buf.indexOf('\n'))>=0){ const line=buf.slice(0,i).trim(); buf=buf.slice(i+1); if(!line.startsWith('data:')) continue; const payload=line.slice(5).trim(); if(payload==='[DONE]') continue; try{ const j=JSON.parse(payload); const dlt=j.choices&&j.choices[0]&&j.choices[0].delta&&j.choices[0].delta.content; if(dlt){ last.content+=dlt; renderChat(); } }catch(e){} }
+    }
+    if(!last.content) last.content='(no content returned)';
+    renderChat();
+    const ms=Date.now()-started;
+    $('traceTotal').textContent=ms+' ms total';
+    $('traceBox').innerHTML='<div class="p-2 rounded bg-[#09090B] border hairline flex justify-between"><span>1. Classify (<code>x-logic-router-task: '+esc(task)+'</code>)</span><span class="text-zinc-300">local</span></div><div class="p-2 rounded bg-[#09090B] border hairline flex justify-between mt-1.5"><span>2. Route ('+esc(model)+')</span><span class="text-zinc-300">'+esc(provider)+'</span></div><div class="p-2 rounded bg-[#09090B] border hairline flex justify-between mt-1.5"><span>3. Upstream (200 OK)</span><span class="text-emerald-400">'+ms+' ms</span></div>';
+    toast('Routed ('+task+') → '+provider);
+    await refreshAll(true);
+  }catch(e){
+    S.chat.push({role:'assistant',content:'Error: '+e.message,error:true}); renderChat();
+    $('chatErr').textContent=e.message; toast(e.message,'err');
+  }finally{ S.streaming=false; setSendBusy(false); }
+}
+function clearChat(){ S.chat=[]; renderChat(); $('traceBox').textContent='Send a message to trace local classification and upstream selection.'; $('traceTotal').textContent='Ready'; $('chatErr').textContent=''; }
+function copyCurl(){ copyText($('simCurl').textContent); }
+
+$('keysBody').addEventListener('click', async ev=>{
+  const btn=ev.target.closest('button[data-key-act]'); if(!btn) return;
+  const id=btn.dataset.id, act=btn.dataset.keyAct;
+  try{
+    if(act==='remove'){ if(!confirm('Remove this key?')) return; await api('/api/keys/'+id,{method:'DELETE'}); }
+    else if(act==='toggle'){ await patchJson('/api/keys/'+id,{enabled:btn.dataset.enabled!=='1'}); }
+    else if(act==='cooldown'){ await patchJson('/api/keys/'+id,{cooldownUntil:0}); }
+    else if(act==='backup'){ await patchJson('/api/keys/'+id,{backup:btn.dataset.backup!=='1'}); }
+    else if(act==='edit'){
+      const k=(S.status.keys||[]).find(x=>x.id===id); if(!k) return;
+      const base=prompt('Base URL',k.baseUrl||''); if(base==null) return;
+      const model=prompt('Model ID',(k.models&&k.models[0])||''); if(model==null) return;
+      await patchJson('/api/keys/'+id,{baseUrl:base,model});
+    }
+    toast('Updated'); await refreshAll(true);
+  }catch(e){ toast(e.message,'err'); }
+});
+$('backupsList').addEventListener('click', async ev=>{
+  const btn=ev.target.closest('button[data-restore]'); if(!btn) return;
+  if(!confirm('Restore this snapshot? Current in-memory changes are replaced.')) return;
+  try{ await api('/api/backup/'+encodeURIComponent(btn.dataset.restore)+'/restore',{method:'POST',body:'{}'}); toast('Restored'); await refreshAll(true); }catch(e){ toast(e.message,'err'); }
+});
+$('usersBody').addEventListener('click', async ev=>{
+  const btn=ev.target.closest('button[data-user-act]'); if(!btn) return;
+  const id=btn.dataset.id, act=btn.dataset.userAct;
+  try{
+    if(act==='copy'){ await copyText(btn.dataset.token||''); return; }
+    if(act==='rotate'){ const j=await api('/api/users/'+id+'/token',{method:'POST',body:'{}'}); toast('New token: '+j.token); await refreshAll(true); }
+    else if(act==='toggle'){ await patchJson('/api/users/'+id,{enabled:btn.dataset.enabled!=='1'}); await refreshAll(true); }
+    else if(act==='pass'){ const pw=prompt('New password (min 8 chars)'); if(pw==null) return; if(pw.length<8){ toast('Password must be at least 8 characters','err'); return; } await api('/api/users/'+id+'/password',{method:'POST',body:JSON.stringify({password:pw})}); toast('Password set'); await refreshAll(true); }
+    else if(act==='clearpass'){ await api('/api/users/'+id+'/password',{method:'DELETE'}); toast('Password removed'); await refreshAll(true); }
+    else if(act==='delete'){ if(!confirm('Delete this teammate and their keys?')) return; await api('/api/users/'+id,{method:'DELETE'}); toast('Teammate removed'); await refreshAll(true); }
+  }catch(e){ toast(e.message,'err'); }
+});
+$('simPrompt').addEventListener('input',updateCurl);
+$('simModel').addEventListener('change',updateCurl);
+document.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ closeAddKey(); closeSidebar(); } });
+
+function isTyping(){ const a=document.activeElement; return !!a&&['INPUT','TEXTAREA','SELECT'].includes(a.tagName); }
+
+icons();
+setLoginMode('password');
+renderChat();
+updateCurl();
+if(TOKEN){ hideLogin(); refreshAll(true); } else { showLogin(); }
+setInterval(()=>{ if(TOKEN&&document.visibilityState==='visible'&&!S.streaming&&!isTyping()&&S.tab!=='config') refreshAll(true); },9000);
 </script>
 </body>
 </html>

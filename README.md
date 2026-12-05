@@ -31,6 +31,8 @@ npm start
 
 Open `http://127.0.0.1:20129/`. The local token is printed in the terminal and shown in the dashboard. The server binds to `127.0.0.1` only.
 
+The dashboard is a dark single-page console with **Overview**, **Playground**, **Providers & Keys**, **Routing & Stacks**, **Request Logs**, **Cache & Config**, and **Admin** tabs. Sign in with a username and password (admin or teammate), or paste a bearer token such as the admin token or the master API key.
+
 ## Load and recovery behavior
 
 - **Bounded concurrency:** at most `MAX_INFLIGHT` (64) upstream calls run at once; up to `MAX_QUEUE` (256) wait in a FIFO queue. Excess requests get `503` with `Retry-After` instead of exhausting memory.
@@ -148,7 +150,7 @@ This still does not make 1M RPM possible: the benchmark on comparable 2-vCPU har
 
 ## Setup
 
-In the **Keys** tab, add a key for any provider, then use `auto` as the model in your client or in **Chat**.
+In the **Providers & Keys** tab, add a key for any provider, then use `auto` as the model in your client or in the **Playground**.
 
 | Provider | Free limits | Get a key |
 |---|---|---|
@@ -164,7 +166,7 @@ In the **Keys** tab, add a key for any provider, then use `auto` as the model in
 | AMD Radeon Cloud | 30 RPM/key, daily points | developer.amd.com.cn (China site) |
 | Next Router | limits set by provider | nextrouter.site |
 
-Any other OpenAI-compatible endpoint can be added as **Custom URL** with `baseUrl|key`.
+Any other OpenAI-compatible endpoint can be added as **Custom URL**. The form asks for the **Base URL** (for example `https://api.example.com/v1`), the **Model ID**, and the API key; the router calls `POST <base>/chat/completions` with that model. The older `baseUrl|key` label form is still accepted for existing keys.
 
 ## Client configuration
 

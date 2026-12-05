@@ -474,9 +474,12 @@ function adapt(success) {
 // ---------------------------------------------------------------------------
 function resolveProvider(k) {
   if (PROVIDERS[k.provider]) return PROVIDERS[k.provider];
-  if (k.provider === 'custom' && k.label) {
-    const base = /^https?:\/\//.test(k.label) ? k.label : 'https://' + k.label;
-    return { name: 'Custom', baseUrl: base.replace(/\/$/, ''), models: [] };
+  if (k.provider === 'custom') {
+    const raw = String(k.baseUrl || k.label || '').trim();
+    if (!raw) return null;
+    const base = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
+    const models = Array.isArray(k.models) && k.models.length ? k.models : [];
+    return { name: 'Custom', baseUrl: base.replace(/\/+$/, ''), models };
   }
   return null;
 }
@@ -753,6 +756,8 @@ function keyView(k, admin) {
   return {
     id: k.id, ownerId: k.ownerId || 'admin', tier: k.tier || 'free', provider: k.provider,
     label: k.label || '', enabled: k.enabled,
+    baseUrl: k.provider === 'custom' ? (k.baseUrl || k.label || null) : null,
+    models: k.provider === 'custom' ? (k.models || []) : null,
     masked: String(k.key).slice(0, 4) + '…' + String(k.key).slice(-4),
     rpm: k.requests.min, rpd: k.requests.day, rpmLimit: k.rpmLimit || null, rpdLimit: k.rpdLimit || null,
     tpm: k.requests.tokenMin, tpmLimit: k.tpmLimit || null, fails: k.fails,
@@ -855,7 +860,7 @@ const server = http.createServer(async (req, res) => {
           quota: auth.admin ? null : { rpmLimit: auth.user.rpmLimit, rpdLimit: auth.user.rpdLimit, usedMin: auth.user.counters.min, usedDay: auth.user.counters.day },
           keys: state.keys.filter(mine).map((k) => keyView(k, auth.admin)),
           users: auth.admin ? state.users.map((u) => userView(u, true)) : undefined,
-          log: state.log.filter((l) => auth.admin || !l.ownerId || l.ownerId === auth.id).slice(0, 40),
+          log: state.log.filter((l) => auth.admin || (!!l.ownerId && l.ownerId === auth.id)).slice(0, 40),
           system: auth.admin ? sysLog.slice(0, 30) : undefined,
           routing: auth.admin ? state.routing : undefined,
           backups: auth.admin ? state.backups.map((b) => ({ id: b.id, t: b.t, reason: b.reason })) : undefined,
@@ -916,7 +921,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/usage' && req.method === 'GET') {
         const store = auth.admin ? state.usage : userUsage(auth.id);
-        const days = Object.entries(store.days).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 7).map(([day, v]) => ({ day, ...v }));
+        const days = Object.entries(store.days).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 30).map(([day, v]) => ({ day, ...v }));
         const totals = days.reduce((a, d) => { for (const k of ['requests', 'ok', 'fail', 'tokensIn', 'tokensOut', 'estSaved', 'cached']) a[k] += d[k] || 0; return a; }, { requests: 0, ok: 0, fail: 0, tokensIn: 0, tokensOut: 0, estSaved: 0, cached: 0 });
         return json(res, 200, {
           scope: auth.id, days, providers: store.providers, totals,
@@ -978,7 +983,10 @@ const server = http.createServer(async (req, res) => {
         if (b.weight != null) cfg.weight = Math.max(0, Math.min(100, Number(b.weight) || 1));
         state.models[id] = cfg; persistNow(); return json(res, 200, { ok: true, model: id, config: cfg });
       }
-      if (p === '/api/backup' && req.method === 'GET') return json(res, 200, { backups: state.backups.map((b) => ({ id: b.id, t: b.t, reason: b.reason, size: b.size })) });
+      if (p === '/api/backup' && req.method === 'GET') {
+        if (!auth.admin) return json(res, 403, { error: 'admin only' });
+        return json(res, 200, { backups: state.backups.map((b) => ({ id: b.id, t: b.t, reason: b.reason, size: b.size })) });
+      }
       if (p === '/api/backup' && req.method === 'POST') {
         if (!auth.admin) return json(res, 403, { error: 'admin only' });
         const id = createBackup('manual');
@@ -1054,14 +1062,29 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === '/api/keys' && req.method === 'POST') {
         let b; try { b = JSON.parse(await readBody(req, 65536)); } catch { return json(res, 400, { error: 'invalid JSON' }); }
-        if (!PROVIDERS[b.provider] && b.provider !== 'custom') return json(res, 400, { error: 'unknown provider' });
+        if (!b || typeof b !== 'object') return json(res, 400, { error: 'object required' });
+        const provider = String(b.provider || '');
+        if (!PROVIDERS[provider] && provider !== 'custom') return json(res, 400, { error: 'unknown provider' });
         if (!b.key || typeof b.key !== 'string' || b.key.length > 4096) return json(res, 400, { error: 'valid key required' });
         if (state.keys.length >= 1000) return json(res, 400, { error: 'key limit reached' });
         const tier = auth.admin && b.tier === 'paid' ? 'paid' : 'free';
         const num = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined; };
+        let label = String(b.label || '').trim().slice(0, 120);
+        let baseUrl, models;
+        if (provider === 'custom') {
+          const raw = String(b.baseUrl || b.label || '').trim();
+          if (!raw) return json(res, 400, { error: 'base URL required for custom provider' });
+          const normalized = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
+          let u; try { u = new URL(normalized); } catch { return json(res, 400, { error: 'invalid base URL' }); }
+          if (u.protocol !== 'http:' && u.protocol !== 'https:') return json(res, 400, { error: 'base URL must be http(s)' });
+          baseUrl = u.toString().replace(/\/+$/, '');
+          const model = String(b.model || b.customModel || '').trim().slice(0, 120);
+          models = model ? [model] : [];
+          if (!label) label = (u.host + u.pathname).replace(/\/+$/, '');
+        }
         const k = {
-          id: crypto.randomUUID().slice(0, 8), ownerId: auth.admin ? (b.ownerId || 'admin') : auth.id, tier, provider: b.provider,
-          key: b.key.trim(), label: String(b.label || '').slice(0, 120), enabled: true,
+          id: crypto.randomUUID().slice(0, 8), ownerId: auth.admin ? (b.ownerId || 'admin') : auth.id, tier, provider,
+          key: b.key.trim(), label, baseUrl, models, enabled: true,
           backup: auth.admin && b.backup === true, latency: 0, cooldownUntil: 0, fails: 0,
           rpmLimit: auth.admin ? num(b.rpmLimit) : undefined, rphLimit: auth.admin ? num(b.rphLimit) : undefined,
           rpdLimit: auth.admin ? num(b.rpdLimit) : undefined, tpmLimit: auth.admin ? num(b.tpmLimit) : undefined,
@@ -1079,6 +1102,14 @@ const server = http.createServer(async (req, res) => {
           const b = JSON.parse(await readBody(req, 65536));
           if (typeof b.enabled === 'boolean') k.enabled = b.enabled;
           if (typeof b.backup === 'boolean' && auth.admin) k.backup = b.backup;
+          if (auth.admin && k.provider === 'custom') {
+            if (typeof b.baseUrl === 'string' && b.baseUrl.trim()) {
+              const raw = b.baseUrl.trim();
+              const normalized = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
+              try { const u = new URL(normalized); k.baseUrl = u.toString().replace(/\/+$/, ''); } catch { return json(res, 400, { error: 'invalid base URL' }); }
+            }
+            if (typeof b.model === 'string') k.models = b.model.trim() ? [b.model.trim().slice(0, 120)] : [];
+          }
           if (auth.admin) {
             for (const field of ['rpmLimit', 'rphLimit', 'rpdLimit', 'tpmLimit']) {
               if (b[field] != null) k[field] = Math.max(1, Math.floor(Number(b[field]) || 1));
